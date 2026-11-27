@@ -72,6 +72,17 @@ def _pg(cls, msg: str) -> IntegrityError:
             cat.CODE_PERMISSION_DENIED,
             "(1045) Access denied for user '?'@'?' (using password: YES)",
         ),
+        # ``name`` precedido de un sustantivo estructural nombra un objeto del esquema.
+        (
+            "(1060, \"Duplicate column name 'tenant_id'\")",
+            cat.CODE_DUPLICATE_OBJECT,
+            "(1060) Duplicate column name 'tenant_id'",
+        ),
+        (
+            "(1061, \"Duplicate key name 'ix_tenants_slug'\")",
+            cat.CODE_DUPLICATE_OBJECT,
+            "(1061) Duplicate key name 'ix_tenants_slug'",
+        ),
         (
             "(1205, 'Lock wait timeout exceeded; try restarting transaction')",
             cat.CODE_LOCK_TIMEOUT,
@@ -144,6 +155,7 @@ def test_unquoted_email_and_ip_are_masked_as_a_safety_net():
     [
         f'(1062, "Duplicate entry \'{EMAIL}\' for key \'users.email\'")',
         'duplicate key value violates unique constraint "k"\nDETAIL:  Key (a)=(1) already exists.',
+        "(1060, \"Duplicate column name 'tenant_id'\")",
         "boom",
     ],
 )
@@ -366,3 +378,8 @@ def test_apply_failure_response_and_history_are_sanitized(admin_client, monkeypa
     h = admin_client.get(f"/api/v1/managed-databases/{db_id}/migrations/history")
     assert EMAIL not in h.text
     assert h.json()["data"][0]["error_code"] == cat.CODE_DUPLICATE_KEY
+
+
+def test_name_sin_sustantivo_estructural_sigue_enmascarado():
+    """``name`` SOLO no es estructural: ``user name 'x'`` podría ser un dato."""
+    assert cat.sanitize_message("Bad user name 'alice' given") == "Bad user name '?' given"
