@@ -123,6 +123,35 @@ class DatabaseMigrationHistory(Base, TimestampMixin):
         comment="Request ID: une con audit_log y con los logs HTTP sin depender de FKs",
     )
 
+    # Las tres columnas de abajo existen para la pantalla de recuperación, y se CONGELAN acá
+    # porque después se pierden: el checkpoint que sabe "murió en la sentencia 3 de 7" se borra
+    # con un stamp con force o una reconciliación completa; la versión del motor solo se puede
+    # releer abriendo conexión (y pudo cambiar); y el nombre del join es el ACTUAL, que un
+    # renombrado mueve retroactivamente (mismo motivo que ``applied_version``).
+    failed_statement_index: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        comment=(
+            "Sentencia (1-based, en la dirección del evento) en la que murió el intento. "
+            "NULL si no falló o si no había checkpoint"
+        ),
+    )
+
+    engine_version: Mapped[str | None] = mapped_column(
+        String(40),
+        nullable=True,
+        comment=(
+            "Versión numérica del motor sobre la que corrió (mayor.menor.parche). NULL si "
+            "no se abrió conexión o en filas previas a esta columna"
+        ),
+    )
+
+    applied_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        comment="Nombre de la versión al momento del intento (congelado: el renombrado no lo mueve)",
+    )
+
     applied_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, comment="Momento en que se ejecutó el intento"
     )
