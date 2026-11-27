@@ -268,6 +268,20 @@ def test_listing_returns_newest_first_without_results(admin_client):
     assert all(job["results"] is None for job in jobs)
 
 
+def test_job_exposes_last_progress_at_in_listing_and_detail(admin_client):
+    """El latido (``updated_at``) viaja en el listado y en el detalle, para que la UI avise."""
+    model_id = _new_model(admin_client, slug="jobbeat", name="JobBeat")
+    job_id = _insert_job(model_id, MIGRATION_APPLY_JOB_RUNNING)
+
+    listing = admin_client.get(_jobs_url(model_id))
+    detail = admin_client.get(f"{_jobs_url(model_id)}/{job_id}")
+
+    assert listing.status_code == 200, listing.text
+    assert detail.status_code == 200, detail.text
+    assert listing.json()["data"][0]["last_progress_at"] is not None
+    assert detail.json()["data"]["last_progress_at"] is not None
+
+
 def test_sweep_marks_pending_and_running_jobs_interrupted(admin_client):
     """El plan vivía en memoria: tras un reinicio ni un ``pending`` puede arrancar ya."""
     model_id = _new_model(admin_client, slug="jobsweep", name="JobSweep")

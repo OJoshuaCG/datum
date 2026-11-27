@@ -950,6 +950,14 @@ class MigrationApplyJobOut(BaseModel):
     created_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    last_progress_at: datetime | None = Field(
+        None,
+        description=(
+            "Última vez que el job escribió su estado (arranque o una base terminada). Avanza "
+            "por BASE, no por sentencia: un ALTER largo legítimo también deja pasar tiempo sin "
+            "cambiarlo, así que solo sirve para AVISAR, nunca para decidir que el job murió."
+        ),
+    )
     results: list[ApplyAllItemOut] | None = Field(
         None,
         description=(

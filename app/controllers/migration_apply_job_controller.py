@@ -263,6 +263,9 @@ class MigrationApplyJobController:
             "created_at": job.created_at,
             "started_at": job.started_at,
             "finished_at": job.finished_at,
+            # ``updated_at`` se refresca en cada ``_update_job`` (``onupdate``), o sea tras cada
+            # base: es el latido del job sin columna nueva. Solo lectura.
+            "last_progress_at": job.updated_at,
         }
         if include_results:
             job_dict["results"] = json.loads(job.results or "[]")
