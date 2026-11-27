@@ -409,3 +409,54 @@ def test_cambiar_solo_el_down_sql_purga_las_capturas_de_direccion_down(
     finally:
         session.close()
     assert restantes == 0
+
+
+# --------------------------------------------------------------------------- #
+# Comportamiento 4 — el 409 de cuarentena dice QUÉ falló                         #
+# --------------------------------------------------------------------------- #
+def _public_context(resp) -> dict:
+    return (resp.json().get("detail") or {}).get("public_context") or {}
+
+
+def test_quarantine_409_names_the_last_failure(admin_client, server_payload, monkeypatch):
+    """
+    El mensaje "en cuarentena por un fallo previo" sin decir cuál obligaba a recorrer job → BD →
+    historial para encontrar la causa. Ahora el 409 la trae (saneada, como ``history()``) y el
+    cliente la recibe estructurada en ``public_context``, que sí viaja en producción.
+    """
+    model_id, mig_id = _blueprint_with_migration(admin_client, slug="quar-cause")
+    db_id = _managed_db(admin_client, server_payload, model_id, port=3511)
+    failed = MigrationResult(
+        migration_id=mig_id, version="0001", status="failed",
+        error="(1060) Duplicate column name 'tenant_id'", execution_ms=3,
+        applied_at=datetime(2026, 6, 29, 12, 0, 0),
+    )
+    monkeypatch.setattr(MigrationRunner, "get_current_version", lambda self, *a, **k: None)
+    monkeypatch.setattr(MigrationRunner, "apply", lambda self, *a, **k: [failed])
+    assert admin_client.post(f"/api/v1/managed-databases/{db_id}/migrations/apply").status_code == 200
+
+    r = admin_client.post(f"/api/v1/managed-databases/{db_id}/migrations/apply")
+    assert r.status_code == 409, r.text
+    pc = _public_context(r)
+    assert pc["code"] == "migration.database_quarantined"
+    assert pc["last_failure"]["version"] == "0001"
+    # El nombre de la columna sobrevive al saneado: es metadata del esquema, no un dato.
+    assert pc["last_failure"]["error"] == "(1060) Duplicate column name 'tenant_id'"
+    assert "Duplicate column name 'tenant_id'" in r.json()["detail"]["msg"]
+
+
+def test_quarantine_409_without_migration_failure_has_no_cause(
+    admin_client, server_payload
+):
+    """``status=error`` también lo dejan el clonado, la collation y el alta: sin evento de
+    migración fallido no se debe inventar una causa."""
+    model_id, _ = _blueprint_with_migration(admin_client, slug="quar-nocause")
+    db_id = _managed_db(admin_client, server_payload, model_id, port=3512)
+    _set_db_status(db_id, "error")
+
+    r = admin_client.post(f"/api/v1/managed-databases/{db_id}/migrations/apply")
+    assert r.status_code == 409, r.text
+    pc = _public_context(r)
+    assert pc["code"] == "migration.database_quarantined"
+    assert pc["last_failure"] is None
+    assert "Último fallo" not in r.json()["detail"]["msg"]

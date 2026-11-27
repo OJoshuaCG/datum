@@ -3093,3 +3093,68 @@ Reutilizarlo dentro de ese flujo anula el guard anti-TOCTOU (ver `export_control
 
 El abort bajo lock se probó con un runner sin motor (`_prepared` y `_read_current` sustituidos); no se reprodujo la
 carrera real contra MySQL/PostgreSQL.
+
+## Recuperación de una BD con migración fallida: un diagnóstico que no toca el motor
+
+**Síntoma.** Un `apply` fallido dejaba la BD en `status=error` con un 409 que decía "en cuarentena por un fallo
+previo" sin decir cuál. Para encontrar la causa había que recorrer job → BD → historial, y la información para
+decidir la salida (avance del checkpoint, manifiesto, reversos, estado de las demás BDs) estaba repartida en cuatro
+endpoints. El operador terminaba en el anti-patrón documentado arriba (`stamp --force` + `rollback`).
+
+**Decisión.** `GET /managed-databases/{id}/migrations/recovery` (`MigrationRecoveryController`) junta todo en una
+lectura, y las reglas viven en un módulo puro (`app/services/db_admin/migration_recovery.py`). El 409 de cuarentena y
+los ítems del apply-all llevan `last_failure` en `public_context` / en el ítem.
+
+**No hay endpoint compuesto ("recuperar").** Cada paso de la salida (reconciliar, corregir el SQL, stamp, aplicar)
+ya es un endpoint con su propia confirmación: `reconcile-partial` exige re-escribir la versión, el `PATCH` de una
+versión vigente pide dos factores, el rollback tiene su doble intención. Un endpoint que los encadenara tendría que
+heredar todas esas confirmaciones o saltárselas, y la segunda opción es exactamente el atajo que esos guards existen
+para impedir. Además, entre paso y paso el operador TIENE que mirar el resultado (el `dry_run` de la reconciliación
+lista reversos que borran datos): automatizar la secuencia esconde el único punto de decisión.
+
+**`force` no salta sentencias.** `apply?force=true` sobre una BD en cuarentena solo levanta el bloqueo: el runner
+retoma desde el checkpoint y REINTENTA la sentencia que falló. Presentarlo como "saltar la sentencia" haría creer que
+una corrección no hace falta, y el reintento falla igual. La única operación que salta sentencias es stampear la
+versión fallida (`mark_failed_version`), y por eso está deshabilitada (abajo).
+
+**El diagnóstico no abre conexión al motor.** Es lo que se consulta justo cuando algo salió mal, y el motor destino
+puede ser lo que está fallando (caído, sin credencial, bloqueado por el propio DDL a medias). Una pantalla de
+recuperación que depende del motor no carga en el peor momento. Todo sale de la BD del gateway: inventario, historial,
+checkpoint y manifiesto. El costo es fijo respecto del tamaño del parque (las BDs del blueprint se leen en una consulta
+con sus joins y la versión del motor por servidor en otra; `tests/test_api_migration_recovery.py` lo fija).
+
+**Por eso `engine_version`, `failed_statement_index` y `applied_name` se congelan en el historial** (migración
+`e6a8c0d2f4b7`). El checkpoint que sabe "murió en la sentencia 3 de 7" se borra con un stamp con `force` o una
+reconciliación completa; la versión del motor solo se podría releer conectando; y el nombre del join es el actual. La
+versión del motor sale de `dialect.server_version_info` de la conexión que el runner ya tenía abierta (sin consulta
+extra) y se normaliza con `public_engine_version`: el historial no guarda la cadena cruda de `VERSION()`, que delata
+el empaquetado del servidor.
+
+**`verification: "not_checked"` en cada sentencia.** El gateway sabe qué registró el checkpoint, no qué objetos existen
+hoy en el esquema real (alguien pudo haber arreglado a mano, o el DDL pudo haber quedado a medias dentro de una sola
+sentencia multi-cláusula). Afirmar "aplicada" como hecho del esquema sería mentir; el campo deja explícito que no se
+comprobó y existe desde ya para que el contrato no cambie el día que se implemente la lectura por objeto.
+
+**`mark_failed_version` está deshabilitado (`schema_not_verified`).** Stampear la versión que falló afirma que todas sus
+sentencias corrieron. Solo es correcto si el esquema real ya tiene cada objeto, y comprobarlo exige justamente la
+lectura por objeto que no existe. Sin ella, el stamp convierte un estado parcial conocido en uno falso: el siguiente
+rollback ejecutaría reversos de lo que nunca corrió (el anti-patrón de arriba). Se habilita cuando exista esa lectura.
+
+**`reason_code` en `_reconcile_plan`.** `actions[].blocked_reason` necesita el motivo como código, y el plan ya decidía
+el motivo (en prosa, para `/status`). Derivar el código de nuevo en la pantalla duplicaría la regla de "manifiesto
+desalineado"; el plan devuelve las dos formas desde el mismo punto. `no_reverses` cubre el caso que el contrato
+original no preveía: manifiesto alineado pero ninguna sentencia aplicada tiene reverso.
+
+**`clear_state` se bloquea mientras `reconcile` esté disponible (`reconcile_first`) y sin versión anterior
+(`no_previous_version`).** Esas dos reglas las imponía primero la SPA (el interruptor de `force` del stamp) y la guía de
+acciones las repetía en el cliente: la pantalla y el texto para la IA dependían de que ambas copias coincidieran. Viven
+ahora en `compute_actions`, la única fuente: el stamp a la versión anterior no deshace nada y dejaría las sentencias ya
+corridas en la BD, así que mientras exista la vía que sí deshace no se ofrece. La BD sin ninguna versión aplicada (falló la
+primera) no tiene a dónde apuntar el stamp; ahí la salida es corregir el SQL y reintentar con `force` desde el banner de
+cuarentena de siempre.
+
+### Lo que NO se verificó
+
+La migración `e6a8c0d2f4b7` se probó con `Operations` de Alembic sobre SQLite, no contra MySQL/MariaDB/PostgreSQL. La
+lectura de `server_version_info` se probó con conexiones simuladas: no se confirmó contra un MariaDB real con el prefijo
+`5.5.5-` ni contra PostgreSQL. La lectura del esquema real por objeto no existe.

@@ -80,6 +80,7 @@ POST   /api/v1/managed-databases/{id}/migrations/apply      # ?version= ?force= 
 POST   /api/v1/managed-databases/{id}/migrations/rollback   # ?confirm_version= (OBLIG. salvo dry_run) ?target_version= ?dry_run= ?confirm_token= ?confirm_name= — secuencial (10/min)
 POST   /api/v1/managed-databases/{id}/migrations/stamp      # ?version=  (marca sin ejecutar) (10/min)
 GET    /api/v1/managed-databases/{id}/migrations/history    # historial paginado
+GET    /api/v1/managed-databases/{id}/migrations/recovery   # diagnóstico de recuperación (NO toca el motor)
 GET    /api/v1/managed-databases/{id}/migrations/{version}/select-results     # resultados capturados (AUDITADO) (20/min)
 DELETE /api/v1/managed-databases/{id}/migrations/{version}/select-results     # purga manual de esas capturas
 ```
@@ -375,7 +376,9 @@ Contrato para el frontend: `docs/api-reference-v25.md`.
     (falla ruidosa tipo "ya existe"), nunca salta una sentencia que no corrió (el
     checkpoint se graba SIEMPRE después del `op.execute`, nunca antes).
 - **Recomendación**: escribe migraciones **idempotentes** (`CREATE TABLE IF NOT EXISTS`,
-  `ADD COLUMN IF NOT EXISTS`) para que un reintento sea seguro.
+  `ADD COLUMN IF NOT EXISTS`) para que un reintento sea seguro — **solo si todos los motores
+  del blueprint lo aceptan**: MySQL 8 no soporta `IF NOT EXISTS` en `ADD COLUMN` ni en
+  `CREATE INDEX` (MariaDB sí), y el SQL de MySQL y MariaDB es el mismo.
 
 ## Cuándo se puede editar o eliminar una versión
 
@@ -725,6 +728,50 @@ después revertirla. **Eso empeora el problema:**
 Las vías correctas, en orden: `on_failure=auto` (automático), `reconcile-partial`
 (explícito), o reintentar `apply` (retoma desde el checkpoint). `stamp --force` es solo para
 "ya reconcilié el estado físico a mano"; su 409 lo explica.
+
+## Recuperar una BD con migración fallida
+
+`GET /managed-databases/{id}/migrations/recovery` junta en una sola lectura todo lo necesario
+para sacar una BD de la cuarentena: qué falló y en qué sentencia, cuánto quedó aplicado, las
+sentencias de esa versión con su estado, los últimos 20 intentos, cómo están las demás BDs del
+blueprint y qué acciones tienen sentido **ahora** (`actions[]`, con la razón en código cuando
+no). Contrato completo en `docs/api-reference.md` («Recuperación»).
+
+Lo que **no** hace, a propósito:
+
+- **No abre conexión al motor.** Todo sale de la BD del gateway. Por eso las sentencias
+  llevan `verification: "not_checked"`: el gateway sabe qué registró el checkpoint, no qué
+  objetos existen hoy en el esquema real.
+- **No ejecuta nada.** Cada acción es un endpoint que ya existía. No hay un endpoint
+  "recuperar" que encadene pasos: cada paso destructivo conserva su propia confirmación.
+- **No evalúa las capacidades de quien pregunta.** Dice qué es posible para la BD; si la
+  persona puede hacerlo lo deciden los guards de cada acción.
+
+### Qué hace cada acción
+
+| `key` | Endpoint | Qué hace | Qué NO hace |
+|---|---|---|---|
+| `reconcile` | `POST .../reconcile-partial` (primero con `dry_run=true`) | Deshace **solo** lo que el checkpoint registra, con los reversos del manifiesto, en orden inverso. Exige re-escribir la versión. | No toca objetos que ya existían fuera del avance. Algunos reversos borran datos (el `dry_run` los lista en `unconfirmed_reverses`). |
+| `edit_version` | `PATCH /database-models/{id}/migrations/{version}` | Corrige el SQL de la versión que falló. | No se puede con avance parcial (409). Editar **descarta el manifiesto**: después ya no hay reversos emparejados. |
+| `clear_state` | `POST .../stamp?version=<anterior>&force=true` | Borra avance y cuarentena. | **No deshace nada**: lo que corrió sigue en la BD. |
+| `mark_failed_version` | `POST .../stamp?version=<la que falló>&force=true` | Afirma que la versión entera corrió. | Deshabilitada en esta fase: salta sentencias sin ejecutarlas y solo es correcta si el esquema real ya tiene todo, algo que hoy no se puede comprobar. |
+| `apply` | `POST .../apply` | Aplica las pendientes. | En cuarentena responde 409. `force=true` levanta la cuarentena y **reintenta** la sentencia que falló; nunca la salta. |
+
+### El orden correcto
+
+- **Con manifiesto y avance guardado:** deshacer (`reconcile`, con `dry_run` antes) → corregir
+  el SQL (`edit_version`, ya sin avance) → aplicar (`apply`).
+- **Sin manifiesto o sin avance:** limpiar el estado (`clear_state`) → corregir el SQL (tiene
+  que poder correr desde la sentencia 1 sobre lo que haya quedado) → aplicar.
+- **Si la corrección también falla:** el apply deshace solo lo aplicado cuando todas las
+  sentencias tienen reverso (BD limpia, sin cuarentena). Si no, queda parcial otra vez, y como
+  la edición descartó el manifiesto ya no hay reversos emparejados: la salida pasa a ser
+  `clear_state` + corrección manual.
+
+`state` distingue la cuarentena por migración (`quarantined_by_migration`, con `failure`) de la
+que dejaron el clonado, la collation o el alta (`quarantined_other`, sin causa de migración que
+mostrar). El 409 de cuarentena del `apply` y los ítems del apply-all (también en background)
+traen el último fallo abreviado (`last_failure`) para llegar a esta pantalla sin otra llamada.
 
 ## Traducción MySQL → PostgreSQL: lo que sqlglot dejaba roto
 

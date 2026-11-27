@@ -14,6 +14,7 @@ y los campos estructurados que el cliente necesita para elegir el CTA.
 import pytest
 
 from app.services import migration_freeze_catalog as freeze_codes
+from app.services import migration_recovery_catalog as recovery_codes
 from app.services import project_catalog as project_codes
 
 
@@ -166,8 +167,8 @@ def test_aplicacion_parcial_clasifica_y_nombra_la_bd(admin_client, monkeypatch):
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     "catalogo",
-    [project_codes.ERROR_CODES, freeze_codes.ERROR_CODES],
-    ids=["projects", "migrations"],
+    [project_codes.ERROR_CODES, freeze_codes.ERROR_CODES, recovery_codes.ERROR_CODES],
+    ids=["projects", "migrations", "recovery"],
 )
 def test_los_codigos_llevan_prefijo_de_recurso(catalogo):
     """
@@ -217,6 +218,74 @@ def test_los_codigos_de_canales_estan_en_el_vocabulario_cerrado():
     assert codigos, "no se encontró ningún código de canal"
     assert codigos <= channel_codes.ERROR_CODES
     assert all(c.startswith("release_channel.") for c in codigos)
+
+
+def test_los_codigos_de_recuperacion_estan_en_el_vocabulario_cerrado():
+    """
+    Mismo invariante para la recuperación de una BD con migración fallida, y además las razones
+    de ``actions[].blocked_reason``: la SPA traduce cada una a texto claro, así que una razón
+    fuera de ``BLOCKED_REASONS`` caería en un mensaje genérico.
+    """
+    codigos = {v for k, v in vars(recovery_codes).items() if k.startswith("CODE_")}
+    assert codigos, "no se encontró ningún código de recuperación"
+    assert codigos <= recovery_codes.ERROR_CODES
+    assert all(c.startswith("migration.") for c in codigos)
+    razones = {v for k, v in vars(recovery_codes).items() if k.startswith("REASON_")}
+    assert razones == recovery_codes.BLOCKED_REASONS
+    acciones = {v for k, v in vars(recovery_codes).items() if k.startswith("ACTION_")}
+    assert acciones == set(recovery_codes.ACTIONS)
+
+
+def test_recuperacion_sin_blueprint_clasifica(admin_client):
+    """409 (estado del recurso, no request inválido) con su código en ``public_context``."""
+    srv = admin_client.post(
+        "/api/v1/servers",
+        json={
+            "name": "srv-recovery", "host": "10.0.0.7", "port": 3306, "engine": "mysql",
+            "root_username": "root", "root_password": "pw",
+        },
+    ).json()["data"]["id"]
+    owner = admin_client.post(
+        "/api/v1/server-users", json={"server_id": srv, "username": "owner1"}
+    ).json()["data"]["id"]
+    db = admin_client.post(
+        "/api/v1/managed-databases", json={"name": "sinbp", "server_id": srv, "owner_id": owner}
+    )
+    assert db.status_code == 201, db.text
+    r = admin_client.get(f"/api/v1/managed-databases/{db.json()['data']['id']}/migrations/recovery")
+    assert r.status_code == 409
+    assert _pc(r)["code"] == recovery_codes.CODE_RECOVERY_NO_BLUEPRINT
+
+
+def test_aplicar_en_cuarentena_clasifica(admin_client):
+    """El 409 de cuarentena lleva su código y ``last_failure`` (aquí ``None``: no hubo migración)."""
+    from tests.test_api_migrations_stamp_and_edit import _set_db_status
+
+    srv = admin_client.post(
+        "/api/v1/servers",
+        json={
+            "name": "srv-quar", "host": "10.0.0.8", "port": 3306, "engine": "mysql",
+            "root_username": "root", "root_password": "pw",
+        },
+    ).json()["data"]["id"]
+    owner = admin_client.post(
+        "/api/v1/server-users", json={"server_id": srv, "username": "owner1"}
+    ).json()["data"]["id"]
+    mid = _new_model(admin_client, slug="quarcode")
+    assert admin_client.post(
+        f"/api/v1/database-models/{mid}/migrations",
+        json={"version": "0001", "name": "m1", "up_sql": "CREATE TABLE t (id INT PRIMARY KEY)"},
+    ).status_code == 201
+    db_id = admin_client.post(
+        "/api/v1/managed-databases",
+        json={"name": "quar", "server_id": srv, "owner_id": owner, "model_id": mid},
+    ).json()["data"]["id"]
+    _set_db_status(db_id, "error")
+    r = admin_client.post(f"/api/v1/managed-databases/{db_id}/migrations/apply")
+    assert r.status_code == 409
+    pc = _pc(r)
+    assert pc["code"] == recovery_codes.CODE_DATABASE_QUARANTINED
+    assert "last_failure" in pc and pc["last_failure"] is None
 
 
 # --------------------------------------------------------------------------- #

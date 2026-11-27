@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Path as FPath, Query, Request
 from app.controllers.grant_controller import GrantController
 from app.controllers.managed_database_controller import ManagedDatabaseController
 from app.controllers.managed_migration_controller import ManagedMigrationController
+from app.controllers.migration_recovery_controller import MigrationRecoveryController
 from app.core.authz import (
     BlueprintsRead,
     DatabasesRead,
@@ -37,6 +38,7 @@ from app.schemas.managed_database import (
     ManagedDatabaseUpdate,
     ReassignOwnerIn,
 )
+from app.schemas.migration_recovery import RecoveryOut
 from app.schemas.model_migration import (
     MigrationApplyOut,
     MigrationHistoryOut,
@@ -866,3 +868,29 @@ def migration_history(actor: BlueprintsRead, db_id: int, pagination: PaginationD
         db_id, limit=pagination.size, offset=pagination.offset
     )
     return paginated(items, total=total, pagination=pagination)
+
+
+@router.get(
+    "/{db_id}/migrations/recovery",
+    response_model=ApiResponse[RecoveryOut],
+)
+def migration_recovery(actor: BlueprintsRead, db_id: int):
+    """
+    Diagnóstico de recuperación de una BD con migración fallida. **Lectura pura: no abre
+    conexión a ningún motor**; todo sale de la BD del gateway.
+
+    Devuelve qué falló y dónde, el avance parcial, las sentencias de esa versión, los últimos
+    intentos, cómo están las demás BDs del blueprint y qué acciones están disponibles (con la
+    razón en código cuando no). No ejecuta nada: las acciones son los endpoints que ya existen.
+
+    ``blueprint_databases.items`` solo se llena si el solicitante además tiene
+    ``databases.read``; sin ella viaja solo el resumen. 404 si la BD no existe; 409
+    ``migration.recovery_no_blueprint`` si no tiene blueprint.
+
+    Sin tool del MCP a propósito: las rutas REST solo aceptan sesión, y exponerlo a agentes
+    entregaría el SQL de las sentencias (``sql_preview``), que el MCP gobierna con su propio scope.
+    """
+    data = MigrationRecoveryController().recovery(
+        db_id, include_databases=actor.has(Capability.DATABASES_READ)
+    )
+    return success(data=data)

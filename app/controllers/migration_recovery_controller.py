@@ -1,0 +1,389 @@
+"""
+Controller del diagnóstico de recuperación de una BD con migración fallida (SOLO LECTURA).
+
+``GET /managed-databases/{db_id}/migrations/recovery`` junta en UNA respuesta lo que el operador
+necesita para decidir cómo sacar una BD de cuarentena: qué falló y dónde, cuánto quedó aplicado,
+las sentencias de esa versión, los últimos intentos, cómo están las demás BDs del blueprint y qué
+acciones tienen sentido ahora.
+
+Tres reglas de diseño, con el porqué completo en ``docs/development/decisiones-e-incidentes.md``:
+
+- **No abre conexión a ningún motor.** Todo sale de la BD del gateway (inventario, historial,
+  checkpoint y manifiesto). El motor destino puede ser justo lo que está fallando.
+- **No decide reglas: las compone.** El saneado, el plan de reconciliación, el manifiesto usable,
+  el freeze del SQL y la clasificación pura viven donde ya vivían; este módulo solo los junta
+  (``ManagedMigrationController``, ``ModelMigrationController._policy_flags``,
+  ``migration_recovery``). Duplicar cualquiera haría que la pantalla dijera algo distinto de lo
+  que el endpoint de la acción va a hacer.
+- **No ejecuta nada.** Las acciones encadenan endpoints que ya existen (reconcile-partial con
+  ``dry_run``, edición de versión, stamp, apply); no hay endpoint compuesto.
+"""
+
+from sqlalchemy import func
+
+from app.controllers.common import engine_value
+from app.controllers.managed_migration_controller import ManagedMigrationController
+from app.controllers.model_migration_controller import ModelMigrationController
+from app.exceptions import AppHttpException
+from app.models.database_migration_history import DatabaseMigrationHistory
+from app.models.enums import EngineType, ProvisionStatus
+from app.models.environment import Environment
+from app.models.managed_database import ManagedDatabase
+from app.models.model_migration import ModelMigration
+from app.models.server import Server
+from app.services import migration_recovery_catalog as recovery_codes
+from app.services.db_admin import migration_progress
+from app.services.db_admin import migration_recovery as recovery
+from app.services.db_admin.migration_integrity import version_sort_key
+from app.services.db_admin.migrations import MigrationSpec
+
+
+class MigrationRecoveryController:
+    def __init__(self):
+        # Se reusa el controller de migraciones por sus lectores (contexto, specs, historial,
+        # plan de reconciliación) y por su sesión: no se abre una conexión al gateway aparte.
+        self.migrations = ManagedMigrationController()
+
+    def recovery(self, db_id: int, *, include_databases: bool) -> dict:
+        """
+        Diagnóstico de recuperación de UNA BD. ``include_databases`` decide si
+        ``blueprint_databases.items`` viaja (requiere ``databases.read``); el resumen viaja igual.
+
+        Lecturas acotadas e independientes del tamaño del parque: contexto (BD, servidor,
+        blueprint, entorno por PK), versiones del blueprint, último fallo, últimos
+        ``ATTEMPTS_LIMIT`` intentos, checkpoints de esta BD, specs SOLO de las versiones en juego,
+        el freeze de esa versión, las BDs del blueprint en una sola consulta con sus joins y la
+        versión del motor por servidor en otra. Ninguna se repite por BD.
+        """
+        session = self.migrations._session()
+        try:
+            # La fila se conserva en ``md`` a propósito: el identity map guarda referencias
+            # DÉBILES, y sin una referencia viva ``_load_context`` volvería a consultarla.
+            md = self._reject_without_blueprint(session, db_id)
+            md, server, model = self.migrations._load_context(session, db_id)
+            engine = EngineType(engine_value(server))
+            # Cuarentena = ``status=error``, venga o no de una migración (``state`` distingue cuál).
+            quarantined = md.status == ProvisionStatus.error
+            environment = session.get(Environment, md.environment_id) if md.environment_id else None
+            names = self._version_names(session, model.id)
+            latest = next(reversed(names), None)
+
+            failed_event = ManagedMigrationController._latest_failed_event(session, db_id)
+            state = recovery.recovery_state(md.status, failed_event is not None)
+            # Un fallo viejo de una BD que ya se recuperó no es la causa de nada.
+            failure_event = failed_event if state == "quarantined_by_migration" else None
+            attempts = self._attempts(session, db_id)
+
+            incomplete = migration_progress.incomplete_progress_for_database(db_id, "up")
+            specs_by_id = self._specs_in_play(session, model.id, incomplete, failure_event)
+            progress_row = (
+                ManagedMigrationController._partial_row_to_reconcile(incomplete, specs_by_id)
+                if incomplete
+                else None
+            )
+            focus_spec = self._focus_spec(specs_by_id, failure_event, progress_row)
+            sql_frozen = self._sql_frozen(session, focus_spec)
+
+            databases = self._blueprint_databases(session, model.id)
+            engine_versions = self._engine_versions_by_server(
+                session, {server.id} | {row.server_id for row in databases}
+            )
+            identity = self._identity(
+                md, server, engine, environment, model, names, engine_versions
+            )
+        finally:
+            session.close()
+
+        progress = self._progress(progress_row, specs_by_id, engine)
+        manifest = self.migrations.runner.usable_manifest(focus_spec, engine) if focus_spec else ()
+        return {
+            **identity,
+            "state": state,
+            "failure": self._failure(failure_event, progress, manifest),
+            "progress": progress,
+            "sql_frozen": sql_frozen,
+            "statements": self._statements(focus_spec, manifest, progress, failure_event),
+            "attempts": attempts,
+            "blueprint_databases": self._databases_payload(
+                databases, names, latest, engine_versions, include_items=include_databases
+            ),
+            "actions": recovery.compute_actions(
+                quarantined=quarantined,
+                progress=progress,
+                has_previous_version=identity["current_version"] is not None,
+            ),
+        }
+
+    @staticmethod
+    def _identity(md, server, engine, environment, model, names, engine_versions) -> dict:
+        """
+        Quién es la BD: inventario, servidor, entorno, blueprint y versión registrada. Se arma con
+        la sesión abierta (son filas ORM) y solo lleva valores planos.
+        """
+        latest = next(reversed(names), None)
+        return {
+            "managed_database_id": md.id,
+            "database_name": md.name,
+            "environment": (
+                {"id": environment.id, "slug": environment.slug, "name": environment.name}
+                if environment is not None
+                else None
+            ),
+            "server": {
+                "id": server.id,
+                "name": server.name,
+                "host": server.host,
+                "port": server.port,
+                "engine": engine.value,
+                "engine_version": engine_versions.get(server.id),
+            },
+            "blueprint": {
+                "id": model.id,
+                "slug": model.slug,
+                "name": model.name,
+                "latest_version": latest,
+                "latest_version_name": names.get(latest) if latest else None,
+            },
+            "current_version": (
+                {"version": md.model_version, "name": names.get(md.model_version)}
+                if md.model_version
+                else None
+            ),
+        }
+
+    # ------------------------------------------------------------------ #
+    # Lecturas (BD del gateway)                                          #
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _reject_without_blueprint(session, db_id: int) -> ManagedDatabase | None:
+        """
+        409 con código si la BD existe pero no tiene blueprint. Va ANTES de ``_load_context``,
+        que para el mismo caso responde 422 sin código (ahí el request de aplicar es el inválido;
+        acá el request es válido y lo que lo impide es el estado del recurso). La BD inexistente
+        sigue siendo el 404 de ``_load_context``. Devuelve la fila para que quien llama la
+        retenga: así la lectura de ``_load_context`` sale del identity map y no cuesta otra consulta.
+        """
+        md = session.get(ManagedDatabase, db_id)
+        if md is not None and md.model_id is None:
+            raise AppHttpException(
+                message=("La BD no tiene un blueprint asignado: no hay migraciones que recuperar."),
+                status_code=409,
+                public_context={"code": recovery_codes.CODE_RECOVERY_NO_BLUEPRINT},
+                context={"managed_database_id": db_id},
+            )
+        return md
+
+    @staticmethod
+    def _version_names(session, model_id: int) -> dict[str, str]:
+        """``{versión: nombre}`` del blueprint en orden NUMÉRICO (el último es el head)."""
+        rows = (
+            session.query(ModelMigration.version, ModelMigration.name)
+            .filter(ModelMigration.model_id == model_id)
+            .all()
+        )
+        rows.sort(key=lambda row: version_sort_key(row.version))
+        return {row.version: row.name for row in rows}
+
+    @staticmethod
+    def _attempts(session, db_id: int) -> list[dict]:
+        """Últimos intentos de ESTA BD, más reciente primero, con el saneado de ``history()``."""
+        rows = (
+            ManagedMigrationController._history_query(session, db_id)
+            .order_by(*ManagedMigrationController._HISTORY_ORDER)
+            .limit(recovery.ATTEMPTS_LIMIT)
+            .all()
+        )
+        return [
+            recovery.attempt_from_event(ManagedMigrationController._public_event(*row))
+            for row in rows
+        ]
+
+    @staticmethod
+    def _specs_in_play(
+        session, model_id: int, incomplete: list[dict], failure_event: dict | None
+    ) -> dict[int, MigrationSpec]:
+        """
+        Solo las versiones que importan (la del fallo y las de los checkpoints), con su
+        manifiesto: el SQL de las demás versiones del blueprint no se paga.
+        """
+        ids = {row["model_migration_id"] for row in incomplete}
+        if failure_event and failure_event["model_migration_id"] is not None:
+            ids.add(failure_event["model_migration_id"])
+        if not ids:
+            return {}
+        specs = ManagedMigrationController._load_specs(session, model_id, only_ids=ids)
+        return {spec.id: spec for spec in specs}
+
+    @staticmethod
+    def _focus_spec(
+        specs_by_id: dict[int, MigrationSpec],
+        failure_event: dict | None,
+        progress_row: dict | None,
+    ) -> MigrationSpec | None:
+        """
+        La versión cuyas sentencias se muestran: la que falló; sin fallo vigente, la del avance
+        parcial. ``None`` si la versión ya no existe en el blueprint.
+        """
+        if failure_event is not None:
+            return specs_by_id.get(failure_event["model_migration_id"])
+        if progress_row is not None:
+            return specs_by_id.get(progress_row["model_migration_id"])
+        return None
+
+    @staticmethod
+    def _sql_frozen(session, spec: MigrationSpec | None) -> bool:
+        """
+        ¿Se puede editar el SQL de esa versión? Es la MISMA decisión que el listado de versiones
+        (``_policy_flags``), no una copia: si la regla del freeze cambia, la pantalla la sigue.
+        """
+        if spec is None:
+            return False
+        row = session.get(ModelMigration, spec.id)
+        if row is None:
+            return False
+        flags = ModelMigrationController._policy_flags(session, [row])
+        return bool(flags.get(row.id, {}).get("sql_frozen"))
+
+    @staticmethod
+    def _blueprint_databases(session, model_id: int) -> list:
+        """Las BDs del blueprint con su servidor y entorno: UNA consulta, sin N+1."""
+        return (
+            session.query(
+                ManagedDatabase.id.label("id"),
+                ManagedDatabase.name.label("name"),
+                ManagedDatabase.status.label("status"),
+                ManagedDatabase.model_version.label("version"),
+                ManagedDatabase.server_id.label("server_id"),
+                Server.name.label("server_name"),
+                Server.engine.label("engine"),
+                Environment.slug.label("environment_slug"),
+            )
+            .join(Server, Server.id == ManagedDatabase.server_id)
+            .outerjoin(Environment, Environment.id == ManagedDatabase.environment_id)
+            .filter(ManagedDatabase.model_id == model_id)
+            .order_by(ManagedDatabase.id.asc())
+            .all()
+        )
+
+    @staticmethod
+    def _engine_versions_by_server(session, server_ids: set[int]) -> dict[int, str]:
+        """
+        Versión del motor por servidor: la del evento de migración MÁS RECIENTE que la registró
+        (de cualquier BD de ese servidor). Es lo único que el gateway sabe sin abrir conexión;
+        puede estar desactualizada si el motor se actualizó después. Una consulta en total.
+        """
+        if not server_ids:
+            return {}
+        latest = (
+            session.query(
+                ManagedDatabase.server_id.label("server_id"),
+                func.max(DatabaseMigrationHistory.id).label("event_id"),
+            )
+            .join(
+                ManagedDatabase,
+                ManagedDatabase.id == DatabaseMigrationHistory.managed_database_id,
+            )
+            .filter(
+                ManagedDatabase.server_id.in_(server_ids),
+                DatabaseMigrationHistory.engine_version.isnot(None),
+            )
+            .group_by(ManagedDatabase.server_id)
+            .subquery()
+        )
+        rows = (
+            session.query(latest.c.server_id, DatabaseMigrationHistory.engine_version)
+            .join(DatabaseMigrationHistory, DatabaseMigrationHistory.id == latest.c.event_id)
+            .all()
+        )
+        return {row.server_id: row.engine_version for row in rows}
+
+    # ------------------------------------------------------------------ #
+    # Composición (sin I/O)                                              #
+    # ------------------------------------------------------------------ #
+    def _progress(
+        self,
+        progress_row: dict | None,
+        specs_by_id: dict[int, MigrationSpec],
+        engine: EngineType,
+    ) -> dict | None:
+        """
+        El avance parcial con su veredicto de reconciliación, salido de ``_partial_entry`` (la
+        misma entrada que ``/migrations/status``). Un checkpoint cuya versión ya no está en el
+        blueprint no se muestra: el FK es CASCADE, así que solo pasa en una carrera con un borrado.
+        """
+        if progress_row is None:
+            return None
+        spec = specs_by_id.get(progress_row["model_migration_id"])
+        if spec is None:
+            return None
+        entry = ManagedMigrationController._partial_entry(spec, engine, progress_row)
+        return {
+            "version": entry["version"],
+            "applied_statements": entry["applied_statements"],
+            "total_statements": entry["total_statements"],
+            "manifest_available": bool(self.migrations.runner.usable_manifest(spec, engine)),
+            "reconcilable": entry["reconcilable"],
+            "reconcilable_with_force": entry["reconcilable_with_force"],
+            "reason": entry["reason"],
+            # Viaja hasta ``compute_actions`` y se descarta en el schema: no es parte del contrato.
+            "reason_code": entry["reason_code"],
+        }
+
+    @staticmethod
+    def _failure(failure_event: dict | None, progress: dict | None, manifest) -> dict | None:
+        """``failure`` con el total de sentencias: del checkpoint si es de esa versión, si no del manifiesto."""
+        if failure_event is None:
+            return None
+        if progress is not None and progress["version"] == failure_event["version"]:
+            total = progress["total_statements"]
+        else:
+            total = len(manifest) or None
+        return recovery.failure_from_event(failure_event, total_statements=total)
+
+    @staticmethod
+    def _statements(
+        spec: MigrationSpec | None,
+        manifest,
+        progress: dict | None,
+        failure_event: dict | None,
+    ) -> list[dict]:
+        """Sentencias de la versión en foco; el checkpoint solo cuenta si es de ESA versión."""
+        if spec is None or not manifest:
+            return []
+        applied = (
+            progress["applied_statements"]
+            if progress is not None and progress["version"] == spec.version
+            else None
+        )
+        failed = failure_event is not None and failure_event["version"] == spec.version
+        return recovery.build_statements(manifest, spec.kind, applied=applied, failed=failed)
+
+    @staticmethod
+    def _databases_payload(
+        rows: list,
+        names: dict[str, str],
+        latest: str | None,
+        engine_versions: dict[int, str],
+        *,
+        include_items: bool,
+    ) -> dict:
+        """``blueprint_databases``: el resumen siempre; el detalle por BD solo con ``databases.read``."""
+        items = [
+            {
+                "managed_database_id": row.id,
+                "name": row.name,
+                "environment_slug": row.environment_slug,
+                "server_name": row.server_name,
+                "engine": getattr(row.engine, "value", row.engine),
+                "engine_version": engine_versions.get(row.server_id),
+                "version": row.version,
+                "version_name": names.get(row.version) if row.version else None,
+                "state": recovery.database_state(row.status, row.version, latest),
+            }
+            for row in rows
+        ]
+        return {
+            "source": "inventory",
+            "summary": recovery.summarize(item["state"] for item in items),
+            "items": items if include_items else [],
+        }
