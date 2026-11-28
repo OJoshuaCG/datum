@@ -3158,3 +3158,62 @@ cuarentena de siempre.
 La migración `e6a8c0d2f4b7` se probó con `Operations` de Alembic sobre SQLite, no contra MySQL/MariaDB/PostgreSQL. La
 lectura de `server_version_info` se probó con conexiones simuladas: no se confirmó contra un MariaDB real con el prefijo
 `5.5.5-` ni contra PostgreSQL. La lectura del esquema real por objeto no existe.
+
+## El guard de edición de una versión aplicada: orden, corte por servidor y qué NO se cambia
+
+**Incidente.** Corregir una deriva de esquema (una columna que ya existía en UNA base) intentando editar el SQL de una
+versión aplicada en 10 bases dejó al operador bloqueado: el `PATCH` de `update_migration` esperaba ~90 s (un connect
+timeout de 10 s por cada base de un servidor caído, en serie), y aun confirmando habría terminado en otro 409.
+
+**1. El avance parcial se revisa ANTES de leer los motores** (`_reject_partial_progress`, en el `PATCH` y en
+`preview_sql_edit`). Sale de la BD del gateway y su veredicto no depende de lo que digan las bases. Antes iba después de
+`_still_applied_live`: con checkpoints incompletos el operador pagaba la lectura en vivo completa para recibir un 409
+que ya se podía responder, y el preview emitía un `confirm_token` que el PATCH rechazaba.
+
+**2. Un servidor que no responde se paga una sola vez por recorrido** (`_still_applied_live` y
+`_blueprint_database_states`, con `remote_engine.SERVER_UNREACHABLE_CODES`). Tras el primer error de conexión a nivel
+servidor (2002/2003/2005, 08001/08006), las demás BDs de ese servidor quedan `unreadable` sin reconectar. El veredicto es
+idéntico al de antes —todas iban a fallar y «ilegible» bloquea (fail-closed)—; solo llega antes. El conjunto es cerrado y
+NO incluye 2013/57014 (timeouts de sentencia, pueden ser de una sola BD) ni 1045/28P01 (credencial, no servidor).
+
+**Lo que NO se cambió, y por qué.**
+- **La lectura en vivo no se reemplaza por un flag guardado ni por una caché con TTL.** Guardar el congelamiento «una
+  sola vez» fue el bug anterior (ver «El historial NO congela una versión»): el historial es un log de eventos y un
+  rollback no lo revoca. Una caché de «no congelada» con TTL dejaría editar sin rastro de divergencia a una base que
+  aplica la versión dentro de la ventana. Lo único seguro de guardar es lo que ya se guarda (`model_version`).
+- **No se paraleliza la lectura** (la sesión de SQLAlchemy no es thread-safe y `current_http_identifier` no se propaga a
+  los hilos): el corte por servidor ya elimina el costo que dolía.
+- **No se recomienda `PREPARE`/`SET` para volver idempotente el SQL de una versión.** Dependen del estado de sesión, que un
+  resume pierde (`migration_progress`), y esconden la deriva.
+
+**Límite conocido.** El guard no ve bases clonadas: heredan `model_version` pero no historial, y el historial es el primer
+filtro.
+
+**La salida correcta para una deriva es reconciliar la BASE, no editar la versión compartida.** «Editar igual…» marca la
+versión como divergente de forma permanente (`sql_diverged`) para todas las bases que ya la aplicaron, sin corregir
+ninguna. El primitivo que falta —verificar el objeto contra el esquema real y avanzar el checkpoint sentencia a
+sentencia— está pendiente; mientras tanto se corrige la deriva en la base (quitar el objeto y reaplicar con `force`).
+
+## Consultas del listado de versiones y del apply-all: qué se pide a la base
+
+- **`list_migrations` ya no carga SQL.** `ModelMigration` trae cinco `LONGTEXT` (hasta 256 KB cada uno) y el resumen no los
+  usa: la consulta pide columnas (`_SUMMARY_COLUMNS`), las tres insignias `has_*` salen de `IS NOT NULL` en la base y los
+  hechos del SQL (siembra, COLLATE forzado, destructiva) se memoizan por `checksum` (`migration_facts.cached_quick_facts`).
+  El checksum es estrictamente más fino que el `up_sql`: si no cambió, el SQL tampoco. Solo las filas con checksum
+  desconocido traen su `up_sql`, en una consulta. `quick_facts` ya memoizaba por texto, pero solo hasta 64 KB y a cambio de
+  cargar el texto para tener la clave.
+- **`_resolve_derived` (canales)** pedía filas completas para armar un mapa versión→id, por cada canal y, en la matriz, por
+  cada blueprint. Ahora `(version, id)`.
+- **`migration_apply_jobs.results` pasó de `TEXT` a `LONGTEXT` (migración `f7b9d1e3a5c8`).** Acumula un ítem por base
+  terminada con el resultado de TODAS las versiones aplicadas a esa base: una base nueva con 158 versiones son ~36 KB, así
+  que dos bases nuevas en un mismo job rebasaban los 64 KB, el `UPDATE` fallaba (1406 con `sql_mode` estricto) y el job
+  moría a la mitad sin procesar las bases restantes. `list_jobs` además hace `defer(results)`: el polling cada 5 s lo traía
+  completo para descartarlo. El `downgrade` no revierte el ensanche (volver a `TEXT` perdería datos).
+- **Frontend:** `fetchAllModelMigrations` pide la página 1 y el resto en paralelo (antes ⌈versiones/50⌉ viajes en serie), y
+  la pantalla de migraciones de una base solo carga el catálogo completo cuando hay algo que decidir con él (diálogo del
+  stamp abierto o versiones pendientes).
+
+### Lo que NO se verificó
+La migración `f7b9d1e3a5c8` se probó con `Operations` de Alembic sobre SQLite y generando el SQL de MySQL en modo
+offline (comprueba `LONGTEXT` y que el `COMMENT` se conserve), no contra un MySQL/MariaDB real. No se midió el tiempo real
+por página del listado de versiones: el efecto esperado sale de lo que se deja de pedir, no de un cronómetro.
