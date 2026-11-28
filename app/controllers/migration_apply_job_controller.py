@@ -19,6 +19,8 @@ import json
 import threading
 from datetime import datetime, timezone
 
+from sqlalchemy.orm import defer
+
 from app.controllers.managed_migration_controller import (
     ManagedMigrationController,
     _ApplyAllItemOutcome,
@@ -233,6 +235,9 @@ class MigrationApplyJobController:
                 )
             jobs = (
                 session.query(MigrationApplyJob)
+                # El listado no publica ``results`` y la pestaña lo consulta por polling: traer
+                # el JSON completo (O(bases × versiones)) para descartarlo es el costo evitable.
+                .options(defer(MigrationApplyJob.results))
                 .filter(MigrationApplyJob.model_id == model_id)
                 .order_by(MigrationApplyJob.id.desc())
                 .limit(limit)
