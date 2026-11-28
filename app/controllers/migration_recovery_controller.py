@@ -48,6 +48,9 @@ from app.services.db_admin.migrations import MigrationRunner, MigrationSpec
 
 logger = get_logger(__name__)
 
+# Alias de módulo: dentro de la clase, ``recovery`` es el MÉTODO homónimo, no el módulo puro.
+_DATABASES_IN_DIAGNOSIS = recovery.DATABASES_IN_DIAGNOSIS
+
 
 @dataclass(frozen=True)
 class _StatementContext:
@@ -125,13 +128,17 @@ class MigrationRecoveryController:
 
         progress = self._progress(progress_row, specs_by_id, engine)
         manifest = self.migrations.runner.usable_manifest(focus_spec, engine) if focus_spec else ()
+        statements, statements_truncated = self._statements(
+            focus_spec, manifest, progress, failure_event, engine=engine
+        )
         return {
             **identity,
             "state": state,
             "failure": self._failure(failure_event, progress, manifest),
             "progress": progress,
             "sql_frozen": sql_frozen,
-            "statements": self._statements(focus_spec, manifest, progress, failure_event),
+            "statements": statements,
+            "statements_truncated": statements_truncated,
             "attempts": attempts,
             "blueprint_databases": self._databases_payload(
                 databases, names, latest, engine_versions, include_items=include_databases
@@ -234,6 +241,36 @@ class MigrationRecoveryController:
         return self._verify_out(
             db_pk, db_name, version, engine, results, checkpoint=checkpoint, truncated=truncated
         )
+
+    def databases_page(
+        self, db_id: int, *, state: str | None, query: str | None, page: int, size: int
+    ) -> tuple[list[dict], int]:
+        """
+        Página de las BDs del blueprint de ``db_id``, con filtro por estado, búsqueda por nombre y
+        orden de relevancia (con error primero). ``(items, total)`` con el total YA filtrado.
+
+        El estado de cada BD se deriva del inventario (no se abre conexión a ningún motor), así que
+        se calcula en una pasada sobre una sola consulta y se filtra/pagina en memoria: es barato
+        hasta miles de bases, y evita mandar al navegador la lista entera del blueprint.
+        """
+        session = self.migrations._session()
+        try:
+            md = self._reject_without_blueprint(session, db_id)
+            md, server, model = self.migrations._load_context(session, db_id)
+            names = self._version_names(session, model.id)
+            latest = next(reversed(names), None)
+            rows = self._blueprint_databases(session, model.id)
+            engine_versions = self._engine_versions_by_server(
+                session, {server.id} | {row.server_id for row in rows}
+            )
+        finally:
+            session.close()
+        every = self._databases_payload(
+            rows, names, latest, engine_versions, include_items=True, limit=None
+        )["items"]
+        filtered = recovery.filter_databases(every, state=state, query=query)
+        start = (page - 1) * size
+        return filtered[start : start + size], len(filtered)
 
     # ------------------------------------------------------------------ #
     # Contexto común y acciones que cierran la recuperación                #
@@ -571,6 +608,18 @@ class MigrationRecoveryController:
             "verified_at": datetime.now(UTC),
             "truncated": truncated,
             "all_present_same": bool(results) and counts["present_same"] == len(results) and not truncated,
+            # El DDL de MySQL/MariaDB no es transaccional: un intento previo pudo ejecutar MÁS
+            # sentencias de las que alcanzó a registrar. Las que ya están presentes más allá de la
+            # que toca según el avance guardado delatan ese atraso.
+            "beyond_checkpoint": (
+                []
+                if checkpoint is None
+                else [
+                    r.seq
+                    for r in results
+                    if r.seq > checkpoint + 1 and r.verification == recovery_codes.VERIFY_PRESENT_SAME
+                ]
+            ),
             "summary": {"total": len(results), **counts},
             "statements": [
                 {
@@ -788,17 +837,34 @@ class MigrationRecoveryController:
         manifest,
         progress: dict | None,
         failure_event: dict | None,
-    ) -> list[dict]:
-        """Sentencias de la versión en foco; el checkpoint solo cuenta si es de ESA versión."""
-        if spec is None or not manifest:
-            return []
+        *,
+        engine: EngineType,
+    ) -> tuple[list[dict], bool]:
+        """
+        Sentencias de la versión en foco y si la lista se recortó. El checkpoint solo cuenta si es
+        de ESA versión.
+
+        Con manifiesto, una fila por sentencia (con su tipo de objeto y reverso). Sin él, las
+        sentencias numeradas de ``MigrationRunner.statement_lists`` —la misma fuente que el
+        checkpoint—: no abre conexión y el SQL ya lo expone ``blueprints.read``. Hasta ahora una
+        versión escrita a mano devolvía la lista vacía y el SQL que falló no se veía en el panel.
+        """
+        if spec is None:
+            return [], False
         applied = (
             progress["applied_statements"]
             if progress is not None and progress["version"] == spec.version
             else None
         )
         failed = failure_event is not None and failure_event["version"] == spec.version
-        return recovery.build_statements(manifest, spec.kind, applied=applied, failed=failed)
+        if manifest:
+            listed = recovery.build_statements(manifest, spec.kind, applied=applied, failed=failed)
+            return listed, len(manifest) > recovery.MAX_STATEMENTS_LISTED
+        sql_list, _down, _pinned = MigrationRunner().statement_lists(spec, engine)
+        listed = recovery.build_statements_from_sql(
+            sql_list, spec.kind, applied=applied, failed=failed
+        )
+        return listed, len(sql_list) > recovery.MAX_STATEMENTS_LISTED
 
     @staticmethod
     def _databases_payload(
@@ -808,6 +874,7 @@ class MigrationRecoveryController:
         engine_versions: dict[int, str],
         *,
         include_items: bool,
+        limit: int | None = _DATABASES_IN_DIAGNOSIS,
     ) -> dict:
         """``blueprint_databases``: el resumen siempre; el detalle por BD solo con ``databases.read``."""
         items = [
@@ -824,8 +891,15 @@ class MigrationRecoveryController:
             }
             for row in rows
         ]
+        summary = recovery.summarize(item["state"] for item in items)
+        # El diagnóstico trae SOLO las primeras por relevancia (con error primero): la lista completa,
+        # paginada y filtrable, se pide aparte (``databases_page``). Sin tope, la respuesta crecía
+        # con cada base del blueprint.
+        ranked = recovery.filter_databases(items, state=None, query=None)
+        shown = (ranked if limit is None else ranked[:limit]) if include_items else []
         return {
             "source": "inventory",
-            "summary": recovery.summarize(item["state"] for item in items),
-            "items": items if include_items else [],
+            "summary": summary,
+            "items": shown,
+            "items_truncated": include_items and len(ranked) > len(shown),
         }

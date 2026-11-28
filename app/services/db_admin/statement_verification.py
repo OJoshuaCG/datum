@@ -249,31 +249,103 @@ def _split_enum_values(body: str) -> list[str] | None:
     return values
 
 
-def _plan_modify(seq: int, sql: str, table: str, column: str, rest: str) -> StatementPlan:
-    """``MODIFY [COLUMN] c <definición>``: sqlglot lo degrada a ``Command`` cuando lleva un ``ENUM``
-    o ``ALGORITHM``, así que se lee a mano y SOLO se acepta lo que se puede afirmar: un ``ENUM`` de
-    una sola acción (lista de valores en su orden, más ``NOT NULL``/``NULL``, ``DEFAULT``)."""
-    text = rest
-    while _TRAILING_CLAUSE_RE.search(text):
-        text = _TRAILING_CLAUSE_RE.sub("", text)
-    match = re.match(r"(?is)^enum\s*\((.*?)\)\s*(.*)$", text)
-    if not match or "," in re.sub(r"'(?:[^']|'')*'", "''", match.group(2)):
-        return _not_verifiable(seq, sql, codes.VERIFY_UNSUPPORTED_STATEMENT)
-    values = _split_enum_values(match.group(1))
-    if values is None:
-        return _not_verifiable(seq, sql, codes.VERIFY_UNSUPPORTED_STATEMENT)
-    tail = match.group(2)
+_ADD_INDEX_RE = re.compile(
+    rf"^\s*ALTER\s+TABLE\s+{_IDENT}\s+ADD\s+(UNIQUE\s+)?(?:INDEX|KEY)\s+{_IDENT}\s*\(((?:[^()]|\([^()]*\))*)\)\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_TYPE_RE = re.compile(
+    r"^([A-Za-z]+(?:\s*\([^)]*\))?(?:\s+(?:unsigned|signed|zerofill))*)\s*(.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DEFAULT_RE = re.compile(r"(?is)\bdefault\s+('(?:[^']|'')*'|[\w.+-]+(?:\(\))?)")
+_COMMENT_RE = re.compile(r"(?is)\bcomment\s+'((?:[^']|'')*)'")
+_COLLATE_RE = re.compile(r"(?i)\bcollate\s+(\w+)")
+_QUOTED_RE = re.compile(r"'(?:[^']|'')*'")
+
+
+def _has_top_level_comma(text: str) -> bool:
+    """¿Hay una coma fuera de literales y de paréntesis? (varias acciones en un mismo ALTER)."""
+    depth = 0
+    for char in _QUOTED_RE.sub("''", text):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            return True
+    return False
+
+
+def _column_spec_from_tail(name: str, type_norm: str, tail: str) -> ColumnSpec:
+    """Lo que dice la cola de un ``MODIFY`` tras el tipo: nulabilidad, default, comentario, collation.
+    ``AFTER``/``FIRST`` y el resto se ignoran (la posición no se compara)."""
     nullable: bool | None = None
     if re.search(r"(?i)\bnot\s+null\b", tail):
         nullable = False
     elif re.search(r"(?i)\bnull\b", tail):
         nullable = True
-    enum_type = "enum(" + ",".join("'" + v.replace("'", "''") + "'" for v in values) + ")"
-    spec = ColumnSpec(name=column, type_norm=enum_type, nullable=nullable)
+    default = _DEFAULT_RE.search(tail)
+    comment = _COMMENT_RE.search(tail)
+    collate = _COLLATE_RE.search(tail)
+    return ColumnSpec(
+        name=name,
+        type_norm=type_norm,
+        nullable=nullable,
+        default_specified=default is not None,
+        default=normalize_default(default.group(1)) if default else None,
+        comment=comment.group(1).replace("''", "'") if comment else None,
+        collation=collate.group(1).lower() if collate else None,
+    )
+
+
+def _plan_modify(seq: int, sql: str, table: str, column: str, rest: str) -> StatementPlan:
+    """``MODIFY [COLUMN] c <definición>``: sqlglot lo degrada a ``Command`` con un ``ENUM`` o con
+    ``ALGORITHM``, así que se lee a mano y SOLO se acepta lo que se puede afirmar: una sola acción
+    con un tipo reconocible. En un ``ENUM`` el tipo es la lista de valores en su orden."""
+    text = rest
+    while _TRAILING_CLAUSE_RE.search(text):
+        text = _TRAILING_CLAUSE_RE.sub("", text)
+    unsupported = _not_verifiable(seq, sql, codes.VERIFY_UNSUPPORTED_STATEMENT)
+    if _has_top_level_comma(text):
+        return unsupported
+    enum = re.match(r"(?is)^enum\s*\((.*?)\)\s*(.*)$", text)
+    if enum:
+        values = _split_enum_values(enum.group(1))
+        if values is None:
+            return unsupported
+        type_norm = "enum(" + ",".join("'" + v.replace("'", "''") + "'" for v in values) + ")"
+        tail = enum.group(2)
+    else:
+        typed = _TYPE_RE.match(text)
+        if not typed:
+            return unsupported
+        type_norm = normalize_type(typed.group(1))
+        tail = typed.group(2)
+    spec = _column_spec_from_tail(column, type_norm, tail)
     return StatementPlan(
         seq=seq,
         sql_preview=_clip(sql.strip()),
         objects=(ExpectedObject(kind="column", table=table, name=column, column=spec),),
+    )
+
+
+def _plan_add_index(seq: int, sql: str, match: re.Match[str]) -> StatementPlan:
+    table, unique, name, raw_cols = match.groups()
+    cols = tuple(
+        part.strip().strip("`").split("(")[0].strip("`").strip()
+        for part in raw_cols.split(",")
+        if part.strip()
+    )
+    if not cols or not all(re.fullmatch(r"[A-Za-z0-9_$]+", c) for c in cols):
+        return _not_verifiable(seq, sql, codes.VERIFY_UNSUPPORTED_STATEMENT)
+    return StatementPlan(
+        seq=seq,
+        sql_preview=_clip(sql.strip()),
+        objects=(
+            ExpectedObject(
+                kind="index", table=table, name=name, index_columns=cols, unique=bool(unique)
+            ),
+        ),
     )
 
 
@@ -286,6 +358,9 @@ def plan_statement(seq: int, sql: str) -> StatementPlan:
     modify = _MODIFY_RE.match(text)
     if modify:
         return _plan_modify(seq, sql, modify.group(1), modify.group(2), modify.group(3))
+    add_index = _ADD_INDEX_RE.match(text)
+    if add_index:
+        return _plan_add_index(seq, sql, add_index)
 
     try:
         node = sqlglot.parse_one(text, read="mysql")

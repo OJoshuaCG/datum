@@ -125,6 +125,9 @@ def test_build_statements_has_the_contract_shape():
         "destructive": False,
         "down_confirmed": True,
         "op_group": None,
+        "sql": "CREATE TABLE a (id INT)",
+        "sql_truncated": False,
+        "source": "manifest",
         "verification": "not_checked",
     }
     assert out[1]["kind"] == "column"
@@ -408,3 +411,78 @@ def test_engine_version_is_stamped_on_every_result_of_the_run():
     assert [r.engine_version for r in stamped] == ["8.4.2", "8.4.2"]
     # Sin versión legible no se toca nada.
     assert _with_engine_version([result], _conn(None))[0].engine_version is None
+
+
+# --------------------------------------------------------------------------- #
+# Sentencias SIN manifiesto: numeradas como el checkpoint                       #
+# --------------------------------------------------------------------------- #
+_HAND_WRITTEN = [
+    "CREATE TABLE IF NOT EXISTS t1 (id INT PRIMARY KEY)",
+    "ALTER TABLE t1 ADD COLUMN tenant_id INT NOT NULL DEFAULT 1",
+    "DROP TABLE legacy",
+    "SET @x = 1",
+]
+
+
+def test_statements_without_manifest_are_numbered_and_carry_their_full_sql():
+    out = recovery.build_statements_from_sql(_HAND_WRITTEN, "schema", applied=1, failed=True)
+    assert [s["seq"] for s in out] == [1, 2, 3, 4]
+    assert [s["progress_state"] for s in out] == ["applied", "failed_here", "pending", "pending"]
+    assert all(s["source"] == "sql" for s in out)
+    assert out[1]["sql"] == _HAND_WRITTEN[1]
+    # El tipo y el objeto se deducen parseando la sentencia; lo que no se reconoce es «other».
+    assert (out[0]["kind"], out[0]["object_name"]) == ("table", "t1")
+    assert (out[1]["kind"], out[1]["object_name"]) == ("column", "t1.tenant_id")
+    assert out[3]["kind"] == "other" and out[3]["object_name"] is None
+    # Sin manifiesto no se conoce ningún reverso, y se dice en vez de inventarlo.
+    assert all(s["reversible"] is False and s["down_confirmed"] is False for s in out)
+    assert [s["destructive"] for s in out] == [False, False, True, False]
+
+
+def test_statements_without_checkpoint_are_unknown():
+    out = recovery.build_statements_from_sql(_HAND_WRITTEN[:2], "schema", applied=None, failed=False)
+    assert {s["progress_state"] for s in out} == {"unknown"}
+
+
+def test_a_data_migration_is_never_shown_as_structure():
+    out = recovery.build_statements_from_sql(_HAND_WRITTEN[:2], "data", applied=0, failed=True)
+    assert {s["kind"] for s in out} == {"data"}
+
+
+def test_very_long_sql_is_cut_and_says_so():
+    huge = "INSERT INTO t VALUES (" + "1," * 10000 + "1)"
+    [one] = recovery.build_statements_from_sql([huge], "schema", applied=0, failed=True)
+    assert len(one["sql"]) == recovery.STATEMENT_SQL_MAX and one["sql_truncated"] is True
+
+
+def test_at_most_the_cap_is_listed():
+    many = ["SELECT 1"] * (recovery.MAX_STATEMENTS_LISTED + 30)
+    assert len(recovery.build_statements_from_sql(many, "schema", applied=0, failed=False)) == (
+        recovery.MAX_STATEMENTS_LISTED
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Lista de bases: filtro, búsqueda y orden de relevancia                       #
+# --------------------------------------------------------------------------- #
+def _db(name, state):
+    return {"name": name, "state": state}
+
+
+def test_databases_are_sorted_by_relevance_then_name():
+    items = [_db("c", "up_to_date"), _db("b", "behind"), _db("z", "error"), _db("a", "behind")]
+    assert [i["name"] for i in recovery.filter_databases(items, state=None, query=None)] == [
+        "z", "a", "b", "c",
+    ]
+
+
+def test_databases_filter_by_state_and_by_text_case_insensitively():
+    items = [_db("Cirox_012", "error"), _db("cirox_013", "behind"), _db("otra", "behind")]
+    assert [i["name"] for i in recovery.filter_databases(items, state="behind", query=None)] == [
+        "cirox_013", "otra",
+    ]
+    assert [i["name"] for i in recovery.filter_databases(items, state=None, query="CIROX")] == [
+        "Cirox_012", "cirox_013",
+    ]
+    assert recovery.filter_databases(items, state="up_to_date", query=None) == []
+

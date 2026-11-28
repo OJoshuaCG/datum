@@ -230,3 +230,34 @@ def test_sin_la_capacidad_de_aplicar_responde_403_y_no_abre_conexion(
     r = so_client.post(_url(db_id), json={"version": "0001"})
     assert r.status_code == 403, r.text
     assert schema["opened"] == 0
+
+
+def test_avisa_cuando_el_avance_guardado_va_atrasado(admin_client, server_payload, schema):
+    """El checkpoint dice 1, pero la sentencia 3 ya está en la base: un intento previo ejecutó más
+    de lo que registró (el DDL de MySQL/MariaDB no es transaccional)."""
+    _model, mig_id, db_id = _setup(admin_client, server_payload, 3720)
+    from app.models.model_migration import ModelMigration
+
+    session = Database().get_declarative_base_session()
+    checksum = session.get(ModelMigration, mig_id).checksum
+    session.close()
+    migration_progress.record_statement(db_id, mig_id, "up", 1, 3, checksum)
+    schema["conn"] = _SchemaConn(
+        {
+            "t1": [
+                ("id", "int(11)", "NO", None, None, ""),
+                ("tenant_id", "int(11)", "NO", "1", None, ""),
+                ("kind", "enum('a','b')", "NO", None, None, ""),
+            ]
+        }
+    )
+    data = admin_client.post(_url(db_id), json={"version": "0001"}).json()["data"]
+    # La 2 es la que toca (el avance está en 1); la 3 ya está presente: va más allá del avance.
+    assert data["beyond_checkpoint"] == [3]
+
+
+def test_sin_checkpoint_no_hay_atraso_que_avisar(admin_client, server_payload, schema):
+    _model, _mig, db_id = _setup(admin_client, server_payload, 3721)
+    data = admin_client.post(_url(db_id), json={"version": "0001"}).json()["data"]
+    assert data["beyond_checkpoint"] == []
+

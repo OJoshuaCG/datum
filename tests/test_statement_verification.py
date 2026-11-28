@@ -117,9 +117,9 @@ def test_lo_que_no_se_sabe_comprobar_lo_dice_con_su_razon():
     unsupported = [
         "DROP TABLE t",
         "INSERT INTO t VALUES (1)",
-        "ALTER TABLE t ADD INDEX i (a)",  # AddConstraint
-        "ALTER TABLE t MODIFY COLUMN c varchar(10) NOT NULL",  # MODIFY que no es ENUM
+        "ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES u (id)",  # clave foránea
         "ALTER TABLE t MODIFY COLUMN c enum('a'), ADD COLUMN d INT",  # varias acciones
+        "ALTER TABLE t MODIFY COLUMN c decimal(10,2), MODIFY COLUMN d int",  # coma entre acciones
         "",
     ]
     for sql in unsupported:
@@ -311,3 +311,59 @@ def test_el_lector_memoiza_por_tabla():
     reader.columns("t")
     reader.columns("t")
     assert len(conn.statements) == 1
+
+
+# --------------------------------------------------------------------------- #
+# MODIFY de tipos que no son ENUM, y ADD INDEX                                  #
+# --------------------------------------------------------------------------- #
+def test_modify_de_un_varchar_compara_tipo_nulabilidad_default_y_comentario():
+    sql = "ALTER TABLE t MODIFY COLUMN name varchar(120) NOT NULL DEFAULT 'x' COMMENT 'nombre'"
+    [obj] = sv.plan_statement(1, sql).objects
+    assert obj.column.type_norm == "varchar(120)" and obj.column.nullable is False
+    assert obj.column.default == "x" and obj.column.comment == "nombre"
+    same = col("varchar(120)", nullable=False, default="x", comment="nombre")
+    assert (
+        sv.verify_plan(sv.plan_statement(1, sql), FakeReader({"t": {"name": same}})).verification
+        == codes.VERIFY_PRESENT_SAME
+    )
+    other = col("varchar(60)", nullable=False, default="x", comment="nombre")
+    result = sv.verify_plan(sv.plan_statement(1, sql), FakeReader({"t": {"name": other}}))
+    assert result.verification == codes.VERIFY_PRESENT_DIFFERENT
+    assert [d.field for d in result.differences] == ["type"]
+
+
+def test_modify_con_decimal_no_confunde_la_coma_del_tipo_con_dos_acciones():
+    [obj] = sv.plan_statement(1, "ALTER TABLE t MODIFY c decimal(10, 2) NULL").objects
+    assert obj.column.type_norm == "decimal(10,2)" and obj.column.nullable is True
+
+
+def test_modify_con_tipo_sin_signo_y_posicion_ignora_la_posicion():
+    plan = sv.plan_statement(1, "ALTER TABLE t MODIFY COLUMN n bigint(20) unsigned NOT NULL AFTER id")
+    [obj] = plan.objects
+    assert obj.column.type_norm == "bigint unsigned"
+    assert (
+        sv.verify_plan(plan, FakeReader({"t": {"n": col("bigint unsigned", nullable=False)}})).verification
+        == codes.VERIFY_PRESENT_SAME
+    )
+
+
+def test_add_index_y_add_unique_key():
+    [obj] = sv.plan_statement(1, "ALTER TABLE `t` ADD INDEX `idx_a` (`a`, `b`)").objects
+    assert (obj.kind, obj.table, obj.name, obj.index_columns, obj.unique) == (
+        "index", "t", "idx_a", ("a", "b"), False,
+    )
+    [uniq] = sv.plan_statement(1, "ALTER TABLE t ADD UNIQUE KEY uk_a (a)").objects
+    assert uniq.unique is True
+    reader = FakeReader(indexes={"t": {"idx_a": sv.ActualIndex(False, ("a", "b"))}})
+    assert (
+        sv.verify_plan(sv.plan_statement(1, "ALTER TABLE t ADD INDEX idx_a (a, b)"), reader).verification
+        == codes.VERIFY_PRESENT_SAME
+    )
+
+
+def test_add_index_con_longitud_de_prefijo_o_basura_no_se_inventa():
+    prefixed = sv.plan_statement(1, "ALTER TABLE t ADD INDEX i (name(10))")
+    assert prefixed.objects[0].index_columns == ("name",)
+    junk = sv.plan_statement(1, "ALTER TABLE t ADD INDEX i (a; DROP TABLE x)")
+    assert junk.not_verifiable_reason == codes.VERIFY_UNSUPPORTED_STATEMENT
+

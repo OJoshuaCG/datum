@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Literal
 
 from app.models.enums import MigrationKind, ProvisionStatus
 from app.services import migration_recovery_catalog as codes
+from app.services.db_admin import migration_facts, statement_verification
 from app.services.db_admin.migration_integrity import version_sort_key
 
 if TYPE_CHECKING:  # solo el tipo: importar el runner arrastraría Alembic y el motor remoto
@@ -41,6 +42,18 @@ ActionKey = Literal[
     "apply",
     "apply_force",
 ]
+
+#: Tope del SQL completo de UNA sentencia en ``statements[].sql``: una baseline puede traer
+#: sentencias de decenas de KB. Con el recorte, ``sql_truncated`` lo dice y la versión completa sigue
+#: en el blueprint.
+STATEMENT_SQL_MAX = 8000
+
+#: Cuántas bases del blueprint trae el diagnóstico (las primeras por relevancia). El resto se pide
+#: aparte, paginado: ``MigrationRecoveryController.databases_page``.
+DATABASES_IN_DIAGNOSIS = 20
+
+#: Tope de sentencias listadas en el diagnóstico (el resto se avisa con ``statements_truncated``).
+MAX_STATEMENTS_LISTED = 200
 
 #: Tope del ``sql_preview``: una sola línea, suficiente para reconocer la sentencia sin volcar el
 #: SQL entero (el SQL completo ya está en el detalle de la versión del blueprint).
@@ -136,12 +149,67 @@ def build_statements(
             "destructive": statement.destructive,
             "down_confirmed": statement.down_confirmed,
             "op_group": statement.op_group,
-            # La lectura del esquema real objeto por objeto no existe todavía: el campo está para
-            # que el contrato no cambie de forma el día que exista.
+            **_sql_fields(statement.up_sql),
+            "source": "manifest",
+            # El diagnóstico no abre conexión al motor: la comprobación contra el esquema real se
+            # pide aparte (``POST .../recovery/verify``).
             "verification": "not_checked",
         }
-        for statement in manifest
+        for statement in manifest[:MAX_STATEMENTS_LISTED]
     ]
+
+
+def _sql_fields(sql: str | None) -> dict:
+    """SQL completo de la sentencia, recortado a ``STATEMENT_SQL_MAX``."""
+    text = (sql or "").strip()
+    if len(text) <= STATEMENT_SQL_MAX:
+        return {"sql": text, "sql_truncated": False}
+    return {"sql": text[:STATEMENT_SQL_MAX], "sql_truncated": True}
+
+
+def build_statements_from_sql(
+    statements: Sequence[str],
+    migration_kind: str | MigrationKind,
+    *,
+    applied: int | None,
+    failed: bool,
+) -> list[dict]:
+    """
+    Las sentencias de una versión SIN manifiesto, numeradas como el checkpoint.
+
+    ``statements`` tiene que salir de ``MigrationRunner.statement_lists`` (la fuente única que usan
+    el checkpoint y la reanudación), no de un splitter propio: el ``seq`` de cada una ES el índice
+    del avance guardado. Sin manifiesto no se conoce el reverso de ninguna (``reversible=False``) y
+    el tipo/objeto se deduce parseando la sentencia; lo que no se reconoce queda ``other``.
+    """
+    out: list[dict] = []
+    for seq, sql in enumerate(statements[:MAX_STATEMENTS_LISTED], start=1):
+        plan = statement_verification.plan_statement(seq, sql)
+        first = plan.objects[0] if plan.objects else None
+        object_type = first.kind if first is not None else None
+        object_name = (
+            None
+            if first is None
+            else (first.table if first.kind == "table" else f"{first.table}.{first.name}")
+        )
+        out.append(
+            {
+                "seq": seq,
+                "kind": statement_kind(object_type, migration_kind),
+                "object_type": object_type,
+                "object_name": object_name,
+                "sql_preview": sql_preview(sql),
+                "progress_state": progress_state(seq, applied, failed),
+                "reversible": False,
+                "destructive": migration_facts.quick_facts(sql).destructive,
+                "down_confirmed": False,
+                "op_group": None,
+                **_sql_fields(sql),
+                "source": "sql",
+                "verification": "not_checked",
+            }
+        )
+    return out
 
 
 def recovery_state(status: ProvisionStatus | str, has_failed_event: bool) -> RecoveryState:
@@ -319,3 +387,22 @@ def summarize(states: Iterable[DatabaseState]) -> dict:
         summary["total"] += 1
         summary[state] += 1
     return summary
+
+
+#: Orden de relevancia en la lista de bases: primero las que necesitan atención.
+_DB_STATE_RANK = {"error": 0, "behind": 1, "never_applied": 2, "up_to_date": 3}
+
+
+def filter_databases(items: Sequence[dict], *, state: str | None, query: str | None) -> list[dict]:
+    """
+    Filtra por estado y por texto (subcadena del nombre, sin distinguir mayúsculas) y ordena por
+    relevancia: con error, atrasadas, sin aplicar y al día; dentro de cada grupo, por nombre.
+    """
+    needle = (query or "").strip().lower()
+    rows = [
+        item
+        for item in items
+        if (not state or item["state"] == state) and (not needle or needle in item["name"].lower())
+    ]
+    return sorted(rows, key=lambda i: (_DB_STATE_RANK.get(i["state"], 9), i["name"].lower()))
+

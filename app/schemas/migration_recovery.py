@@ -108,6 +108,17 @@ class RecoveryStatementOut(BaseModel):
     destructive: bool
     down_confirmed: bool
     op_group: str | None = None
+    sql: str | None = Field(
+        None, description="SQL completo de la sentencia, recortado (``sql_truncated``)."
+    )
+    sql_truncated: bool = False
+    source: Literal["manifest", "sql"] = Field(
+        "sql",
+        description=(
+            "``manifest``: fila del manifiesto (con tipo de objeto y reverso). ``sql``: sentencia "
+            "numerada de una versión SIN manifiesto (sin reverso conocido)."
+        ),
+    )
     verification: Literal["not_checked"] = Field(
         "not_checked",
         description=(
@@ -161,7 +172,14 @@ class RecoveryBlueprintDatabasesOut(BaseModel):
     summary: RecoverySummaryOut
     items: list[RecoveryDatabaseOut] = Field(
         default_factory=list,
-        description="Vacío si el solicitante no tiene 'databases.read' (el resumen viaja igual).",
+        description=(
+            "Las primeras por relevancia (con error primero), hasta ``DATABASES_IN_DIAGNOSIS``. "
+            "Vacío si el solicitante no tiene 'databases.read' (el resumen viaja igual). La lista "
+            "completa, paginada, es ``GET .../recovery/databases``."
+        ),
+    )
+    items_truncated: bool = Field(
+        False, description="``true`` si hay más bases de las que trae ``items``."
     )
 
 
@@ -187,6 +205,9 @@ class RecoveryOut(BaseModel):
     progress: RecoveryProgressOut | None = None
     sql_frozen: bool
     statements: list[RecoveryStatementOut] = Field(default_factory=list)
+    statements_truncated: bool = Field(
+        False, description="``true`` si la versión tiene más sentencias de las listadas."
+    )
     attempts: list[RecoveryAttemptOut] = Field(default_factory=list)
     blueprint_databases: RecoveryBlueprintDatabasesOut
     actions: list[RecoveryActionOut]
@@ -261,6 +282,14 @@ class RecoveryVerifyOut(BaseModel):
         description=(
             "Todas las sentencias están ``present_same``: lo comparado coincide en cada una. "
             "Es la condición para dar la versión por aplicada."
+        ),
+    )
+    beyond_checkpoint: list[int] = Field(
+        default_factory=list,
+        description=(
+            "Sentencias que YA están en el esquema real más allá de la que toca según el avance "
+            "guardado: delatan que el avance va atrasado (el DDL no es transaccional y un intento "
+            "previo pudo ejecutar más de lo que registró). Vacío sin checkpoint."
         ),
     )
     summary: RecoveryVerifySummaryOut

@@ -10,7 +10,7 @@ Crea/borra BDs reales en el motor destino. Flags y rutas que tocan el motor:
 - ``?provision=true`` en reassign-owner → re-grant / ALTER OWNER en el motor.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path as FPath, Query, Request
 
@@ -27,6 +27,7 @@ from app.core.authz import (
 )
 from app.core.actor import Actor
 from app.core.limiter import limiter
+from app.exceptions import AppHttpException
 from app.models.enums import EngineType, ProvisionStatus
 from app.schemas.managed_database import (
     AgentAccessIn,
@@ -39,6 +40,7 @@ from app.schemas.managed_database import (
     ReassignOwnerIn,
 )
 from app.schemas.migration_recovery import (
+    RecoveryDatabaseOut,
     RecoveryMarkAppliedIn,
     RecoveryMarkAppliedOut,
     RecoveryOut,
@@ -984,4 +986,31 @@ def migration_recovery_mark_applied(
         db_id, version=body.version, confirm_version=body.confirm_version, admin=actor
     )
     return success(data=data)
+
+
+@router.get(
+    "/{db_id}/migrations/recovery/databases",
+    response_model=ApiResponse[list[RecoveryDatabaseOut]],
+)
+def migration_recovery_databases(
+    actor: BlueprintsRead,
+    db_id: int,
+    pagination: PaginationDep,
+    state: Literal["error", "behind", "never_applied", "up_to_date"] | None = Query(
+        None, description="Filtra por estado de la BD."
+    ),
+    q: str | None = Query(None, max_length=100, description="Subcadena del nombre."),
+):
+    """
+    Las BDs del mismo blueprint que ``db_id``, **paginadas y filtrables**, ordenadas por relevancia
+    (con error, atrasadas, sin aplicar y al día). Es la lista completa que el diagnóstico ya no
+    trae: ahí van solo las primeras y el resumen. Lectura pura sobre el inventario: no abre
+    conexión a ningún motor. Exige además ``databases.read`` (403 sin ella: lista nombres de BDs).
+    """
+    if not actor.has(Capability.DATABASES_READ):
+        raise AppHttpException("No tienes permiso para listar bases de datos.", 403)
+    items, total = MigrationRecoveryController().databases_page(
+        db_id, state=state, query=q, page=pagination.page, size=pagination.size
+    )
+    return paginated(items, total, pagination)
 
