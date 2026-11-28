@@ -1592,6 +1592,7 @@ asignado (`422` si no). Rate limit **10/min** en `apply`/`rollback`/`stamp`/`rec
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/reconcile-partial` | `confirm_version` (**obligatorio**), `dry_run?`, `force?` | Deshace las sentencias que **sí** se aplicaron de una migración que falló a mitad. Ver el detalle completo más abajo. |
 | `GET` | `/api/v1/managed-databases/{db_id}/migrations/history` | `page`, `size` | Historial paginado de aplicaciones. |
 | `GET` | `/api/v1/managed-databases/{db_id}/migrations/recovery` | — | Diagnóstico de recuperación de una BD con migración fallida. **No toca el motor.** Ver «Recuperación» más abajo. |
+| `GET` | `/api/v1/managed-databases/{db_id}/migrations/recovery/databases` | `page`, `size`, `state?`, `q?` | Las BDs del blueprint, **paginadas y filtrables**, con las que tienen error primero. Lectura sobre el inventario; exige `databases.read`. Ver «Recuperación → lista de bases». |
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/skip-statement` | `version`, `statement`, `confirm_version`, `confirm_statement` (**todos obligatorios**) | Da por hecha la sentencia N **si el servidor la comprueba presente** en el esquema real; avanza el checkpoint sin ejecutarla. Ver «cerrar una deriva». |
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/mark-applied` | `version`, `confirm_version` (**obligatorios**) | Da la versión entera por aplicada **si el servidor comprueba TODAS sus sentencias**. Ver «cerrar una deriva». |
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/verify` | `version` (**obligatorio**) | Comprueba **contra el esquema real** lo que cada sentencia de la versión crea. Solo lectura, 🔌 toca el motor. Ver «Recuperación → verificación». |
@@ -2077,6 +2078,61 @@ status: <MigrationStatusOut> }`.
 Flujo de una deriva: **Comprobar esquema real** → **Dar por hecha la sentencia N** (una por una, las que
 coincidan) → **Reintentar apply (force)** (ejecuta las que faltan), o **Dar la versión por aplicada** si
 todas coinciden.
+
+#### Recuperación — sentencias sin manifiesto y lista de bases
+
+**`statements[]` ya no sale vacío sin manifiesto.** Una versión escrita a mano no tiene manifiesto, y el
+panel no mostraba el SQL que falló. Ahora el diagnóstico numera las sentencias con
+`MigrationRunner.statement_lists` —la misma fuente que el checkpoint, así que `seq` **es** el índice del
+avance guardado— sin abrir conexión. Campos nuevos por sentencia: `sql` (completo, recortado a 8000
+caracteres con `sql_truncated`) y `source` (`manifest` | `sql`). Sin manifiesto el tipo y el objeto se
+deducen parseando la sentencia (lo que no se reconoce es `other`), `reversible` y `down_confirmed` son
+`false` (no se conoce ningún reverso) y `destructive` sale del clasificador de la sentencia. Tope de 200
+sentencias; `statements_truncated` avisa si hay más. El SQL ya lo expone `blueprints.read` en el detalle
+de la versión: no abre superficie nueva.
+
+**`blueprint_databases.items` trae solo las primeras 20 por relevancia** (con error, atrasadas, sin aplicar
+y al día; dentro de cada grupo por nombre) y `items_truncated` avisa si hay más. El resumen sigue
+completo. Sin el tope la respuesta crecía con cada base del blueprint.
+
+**`GET /managed-databases/{db_id}/migrations/recovery/databases`** — la lista completa, paginada
+(`page`, `size`), con `state` (`error` | `behind` | `never_applied` | `up_to_date`) y `q` (subcadena del
+nombre, sin distinguir mayúsculas), en el mismo orden de relevancia. Cada elemento tiene la forma de
+`blueprint_databases.items[]`. Se calcula sobre el inventario en una pasada y se filtra y pagina en
+memoria: no abre conexión a ningún motor y es barato hasta miles de bases. `403` sin `databases.read`
+(lista nombres de bases), `404` BD inexistente, `409 migration.recovery_no_blueprint`, `422` estado inválido.
+
+**`verify` → `beyond_checkpoint`**: sentencias que YA están en el esquema real más allá de la que toca
+según el avance guardado. Delatan que el avance va **atrasado**: el DDL de MySQL/MariaDB no es
+transaccional y un intento previo pudo ejecutar más sentencias de las que alcanzó a registrar. Vacío sin
+checkpoint. Cobertura ampliada de la verificación: `MODIFY COLUMN` con cualquier tipo reconocible (una
+sola acción) y `ADD [UNIQUE] INDEX|KEY`.
+
+#### Operaciones en curso — `GET /api/v1/operations/active`
+
+Alimenta la **barra de actividad global** de la SPA: junta en una sola consulta las operaciones en segundo
+plano que escriben sobre bases y siguen vivas, de todos los tipos. Antes cada pantalla pintaba el avance de
+su propio job dentro de la página y se perdía al navegar o hacer scroll.
+
+- **Auth:** sesión (`self.read`). Cada tipo se incluye solo si la persona tiene su capacidad de **lectura**,
+  la misma que ya exige su listado o detalle: `apply_all` → `blueprints.read`, `clone` y `clone_batch` →
+  `clones.read`, `export` → `exports.read`, `collation` → `collation.read`. No amplía lo que cada pantalla
+  expone. `kinds_visible` dice qué tipos ve, para distinguir «nada en curso» de «no lo ves».
+- **Respuesta:** `{ operations: [...], kinds_visible: [...] }`, más recientes primero. Cada operación:
+  `kind` (`apply_all` | `clone` | `clone_batch` | `export` | `collation`), `id`, `status` (`pending` |
+  `running`), `phase`, `done`/`total`/`failed` (apply-all y lotes), `started_at`, `last_progress_at`,
+  `stalled`, `cancel_requested`, `created_by_username` (si el tipo lo guarda) y el destino
+  (`model_id`/`model_name`, `server_id`/`database_name`, origen y destino de un clonado, `target_version`,
+  `batch_id`). **Solo estado**: nunca `confirm_token`, `results`, `error` ni SQL.
+- **Qué cuenta como «en curso»:** `pending` y `running` en apply-all y lotes de clonado (nacen ya
+  encolados); **solo `running`** en clonado, exportación y collation, porque ahí `pending` es TAMBIÉN el
+  plan recién creado y sin ejecutar, y no hay columna que los distinga.
+- **`stalled`:** `updated_at` sin cambios hace más de 10 minutos («posiblemente colgada»). Es un aviso: no
+  cierra ni cancela nada.
+- **Lotes de clonado:** el lote es el agrupador (`done` = hijos terminados, `total`) y sus jobs hijos **no**
+  se listan aparte.
+- **Costo:** una consulta por tabla, solo estados vivos, con tope de 50 por tipo y columnas proyectadas.
+- Las operaciones **síncronas** (apply, rollback, stamp de una base) no son jobs y no aparecen aquí.
 
 ---
 
@@ -2979,6 +3035,8 @@ alta pendiente.
 | 93 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/verify` | 🔒 `blueprints.apply` | 🔌 (solo lectura) |
 | 94 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/skip-statement` | 🔒 `blueprints.apply` | 🔌 |
 | 95 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/mark-applied` | 🔒 `blueprints.apply` | 🔌 |
+| 96 | GET | `/api/v1/managed-databases/{db_id}/migrations/recovery/databases` | 🔒 `blueprints.read` + `databases.read` | — |
+| 97 | GET | `/api/v1/operations/active` | 🔒 `self.read` + lectura por tipo | — |
 
 \* Toca el motor solo cuando el flag (`provision` / `drop_remote` / `execute_immediately`)
 es `true`. Los grants y `provision`/`apply-profile` tocan el motor siempre. Los

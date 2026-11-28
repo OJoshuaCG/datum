@@ -3282,3 +3282,60 @@ Las dos acciones se probaron con una conexión y un advisory lock simulados, no 
 concurrente real. Que `GET_LOCK` serialice de verdad `skip-statement` contra un `apply` en curso se infiere del código del runner,
 no se midió.
 
+## El panel de recuperación: SQL a la vista y listas que no crecen con el parque
+
+**El SQL de la versión que falló tiene que verse en el panel.** `statements[]` salía vacío en una versión sin manifiesto
+(las escritas a mano), justo el caso del incidente. Ahora se numera con `MigrationRunner.statement_lists` —la misma fuente
+del checkpoint, no un splitter propio— y no abre conexión. Es seguro exponer el SQL completo porque `blueprints.read` ya lo
+devuelve en el detalle de la versión; se recorta a 8000 caracteres por sentencia (una baseline trae sentencias de decenas de
+KB) y a 200 sentencias, y la respuesta dice cuándo recortó.
+
+**El diagnóstico no trae todas las bases del blueprint.** Traía la lista entera y crecía con cada base. Ahora trae las 20 más
+relevantes y el resumen; la lista completa se pide aparte (`.../recovery/databases`), paginada y filtrable. Se filtra y pagina
+en memoria sobre UNA consulta del inventario: el estado de cada base se deriva (estado + versión + última del blueprint) y no
+es una columna, así que filtrar en SQL exigiría duplicar la regla. Es barato hasta miles de bases; si algún día no lo fuera,
+la salida es materializar el estado, no mover la regla.
+
+**El avance guardado puede ir atrasado, y la verificación lo dice (`beyond_checkpoint`).** El DDL de MySQL/MariaDB se confirma
+solo: si una versión falla en la sentencia N, un intento previo pudo dejar aplicadas más de las que registró. Una sentencia
+posterior ya presente en el esquema real delata ese atraso; la pantalla avisa en vez de dejar que se dé por pendiente algo que ya
+está.
+
+### Lo que NO se verificó
+La numeración sin manifiesto y la cobertura nueva de la verificación (`MODIFY` general, `ADD INDEX`) se probaron con
+conexiones simuladas y SQL de ejemplo, no contra el SQL real de todos los blueprints ni contra un MariaDB/MySQL real.
+
+## La barra de actividad: una consulta por tipo, `pending` solo donde es «en cola» y nada de estado en el cliente que el backend ya sepa
+
+**Problema.** Varias vistas ejecutan algo sobre bases y cada una pintaba el avance de SU operación dentro de la página: al hacer scroll o
+navegar, se perdía. No había forma de ver «qué se está ejecutando» desde otra pantalla.
+
+**`GET /operations/active` agrega los jobs en segundo plano** (apply-all, clonado y lote, exportación, conversión de collation) con UNA
+consulta por tabla, solo estados vivos, tope por tipo y columnas proyectadas (`results`, `progress`, `error` y los tokens de confirmación
+no se tocan). Se agrega por JOB y no por lote: el estado de un lote de collation se calcula perezosamente al leerlo y puede decir `running`
+con todos sus jobs terminados; el de clonado sale de sus hijos. Un lote de clonado se muestra como agrupador y sus hijos no se listan aparte.
+
+**`pending` solo cuenta donde significa «en cola».** En clonado, exportación y collation (job), `pending` es también el PLAN recién creado y
+sin ejecutar, y `execute` no deja marca que los distinga (no fija `started_at`; lo hace el worker al reclamar). Contarlo llenaría la barra de
+planes abandonados para siempre, así que ahí solo cuenta `running`. Apply-all y lotes nacen ya encolados: ahí `pending` es cola de verdad.
+Distinguirlo del todo exigiría una columna nueva (`queued_at`) y tocar tres controladores: no se hizo.
+
+**`stalled` es un aviso, no un cierre.** No hay detección de «colgado» en caliente (el barrido de huérfanos solo corre al arrancar), así que un
+job huérfano dentro de un proceso vivo se vería activo para siempre. El latido es `updated_at`; pasados 10 minutos sin cambios se marca
+`stalled` y la barra lo dice. No cambia estados ni cancela: un umbral fijo no puede decidir que un clonado de una base enorme murió.
+
+**Permisos: la lectura de cada tipo, y nada más.** El endpoint pide solo sesión y devuelve los tipos cuya capacidad de LECTURA tiene la
+persona (la misma que ya exige su listado o detalle). Los listados por tipo ya son globales para quien tiene la capacidad: el agregado no lo
+amplía. Los datos del job de destino (nombres de base) son los que esas pantallas ya muestran.
+
+**Las operaciones síncronas se leen del `meta` de la mutación, sin registro propio.** Apply, rollback, stamp, reconciliar, verificar y
+provisionar son una petición que bloquea: el backend no las puede listar. TanStack Query ya sabe qué mutaciones están en vuelo
+(`useMutationState`), y una que termina, falla o se desmonta sale sola. Se etiquetan con `operationMeta(...)`; un dry run se excluye con
+`ignoreWhen`. No tienen avance real: la barra dice «en curso en el motor» desde cuándo. Limitación: solo viven mientras la pestaña que
+lanzó la petición sigue abierta (recargar la pierde); los jobs sí sobreviven a recargar.
+
+### Lo que NO se verificó
+El polling adaptativo (5 s con actividad, 60 s sin ella, en pausa con la pestaña oculta) y el `sticky` bajo la barra superior se probaron en
+pruebas de componente, no en un navegador. No se midió el costo de la consulta con muchas filas vivas. Las operaciones síncronas etiquetadas
+son las de migraciones, recuperación y provisión; otras (borrar una base, credenciales de datos) no se etiquetaron.
+
