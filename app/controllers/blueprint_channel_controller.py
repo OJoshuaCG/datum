@@ -485,9 +485,13 @@ class BlueprintChannelController:
             )
             return
 
+        # Solo ``(version, id)``: la fila completa arrastra cinco ``LONGTEXT`` de SQL que acá se
+        # descartan, y este camino corre por cada canal (y, en la matriz, por cada blueprint).
         migration_id_by_version = {
             row.version: row.id
-            for row in session.query(ModelMigration).filter(ModelMigration.model_id == model.id)
+            for row in session.query(ModelMigration.version, ModelMigration.id).filter(
+                ModelMigration.model_id == model.id
+            )
         }
         if live:
             states = self._live_states(session, model, channel.environment_id)
