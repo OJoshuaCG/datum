@@ -136,8 +136,10 @@ def test_healthy_database_has_no_failure_and_can_apply(admin_client, server_payl
         "reconcile": (False, codes.REASON_NO_PARTIAL_PROGRESS),
         "edit_version": (True, None),
         "clear_state": (False, codes.REASON_NOT_QUARANTINED),
-        "mark_failed_version": (False, codes.REASON_SCHEMA_NOT_VERIFIED),
+        "skip_statement": (False, codes.REASON_NOT_QUARANTINED),
+        "mark_failed_version": (False, codes.REASON_NOT_QUARANTINED),
         "apply": (True, None),
+        "apply_force": (False, codes.REASON_NOT_QUARANTINED),
     }
     bdbs = data["blueprint_databases"]
     assert bdbs["source"] == "inventory"
@@ -200,8 +202,11 @@ def test_quarantined_by_migration_with_partial_progress_and_manifest(
         "edit_version": (False, codes.REASON_PARTIAL_PROGRESS_BLOCKS_EDIT),
         # Hay una vía que SÍ deshace: limpiar el estado no deshace nada y queda bloqueado.
         "clear_state": (False, codes.REASON_RECONCILE_FIRST),
-        "mark_failed_version": (False, codes.REASON_SCHEMA_NOT_VERIFIED),
+        "skip_statement": (False, codes.REASON_LAST_STATEMENT),
+        "mark_failed_version": (True, None),
         "apply": (False, codes.REASON_QUARANTINED),
+        # El cierre de una reconciliación hecha a mano: retoma y reintenta la sentencia que falló.
+        "apply_force": (True, None),
     }
 
     [attempt] = data["attempts"]

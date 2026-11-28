@@ -32,7 +32,15 @@ StatementKind = Literal[
 ]
 StatementProgress = Literal["applied", "failed_here", "pending", "unknown"]
 DatabaseState = Literal["up_to_date", "behind", "never_applied", "error"]
-ActionKey = Literal["reconcile", "edit_version", "clear_state", "mark_failed_version", "apply"]
+ActionKey = Literal[
+    "reconcile",
+    "edit_version",
+    "clear_state",
+    "skip_statement",
+    "mark_failed_version",
+    "apply",
+    "apply_force",
+]
 
 #: Tope del ``sql_preview``: una sola línea, suficiente para reconocer la sentencia sin volcar el
 #: SQL entero (el SQL completo ya está en el detalle de la versión del blueprint).
@@ -202,7 +210,11 @@ def _reconcile_blocked_reason(progress: dict | None) -> str | None:
 
 
 def compute_actions(
-    *, quarantined: bool, progress: dict | None, has_previous_version: bool
+    *,
+    quarantined: bool,
+    progress: dict | None,
+    has_previous_version: bool,
+    engine_supported: bool = True,
 ) -> list[dict]:
     """
     ``actions[]`` en el orden fijo del catálogo. Las razones son CÓDIGOS (ver el catálogo).
@@ -210,9 +222,11 @@ def compute_actions(
     Las capacidades del solicitante NO entran acá: la SPA ya tiene sus guards, y mezclar "no se
     puede" con "no te dejan" haría que la guía para la IA recomendara mal.
 
-    ``mark_failed_version`` está deshabilitada siempre en esta fase: stampear la versión que
-    falló afirma que corrieron sentencias que no corrieron, y solo es correcto si el esquema real
-    ya tiene todo. Comprobarlo exige leer el esquema objeto por objeto, que aún no existe.
+    ``skip_statement`` y ``mark_failed_version`` dependen de comprobar el esquema REAL, que este
+    cálculo no puede hacer (no abre conexión): acá solo se dice si SE PUEDEN INTENTAR (la BD está en
+    cuarentena, el motor admite la comprobación y, para saltar, hay una sentencia siguiente). Cada
+    acción reverifica en el servidor antes de mutar y rechaza si lo comparado no coincide, así que
+    esta disponibilidad nunca es una afirmación sobre el esquema.
 
     ``clear_state`` (stamp a la versión anterior) no deshace nada, así que se bloquea mientras
     ``reconcile`` esté disponible, y necesita una versión anterior a la cual apuntar.
@@ -229,10 +243,41 @@ def compute_actions(
             reconcile_available=reconcile_reason is None,
             has_previous_version=has_previous_version,
         ),
-        codes.ACTION_MARK_FAILED_VERSION: codes.REASON_SCHEMA_NOT_VERIFIED,
+        codes.ACTION_SKIP_STATEMENT: _skip_statement_blocked_reason(
+            quarantined=quarantined, progress=progress, engine_supported=engine_supported
+        ),
+        codes.ACTION_MARK_FAILED_VERSION: _mark_failed_blocked_reason(
+            quarantined=quarantined, engine_supported=engine_supported
+        ),
         codes.ACTION_APPLY: codes.REASON_QUARANTINED if quarantined else None,
+        # ``apply`` con force solo existe para sacar a una BD de la cuarentena: fuera de ella,
+        # el ``apply`` común ya hace lo mismo sin el override.
+        codes.ACTION_APPLY_FORCE: None if quarantined else codes.REASON_NOT_QUARANTINED,
     }
     return [_action(key, blocked[key]) for key in codes.ACTIONS]
+
+
+def _skip_statement_blocked_reason(
+    *, quarantined: bool, progress: dict | None, engine_supported: bool
+) -> str | None:
+    if not quarantined:
+        return codes.REASON_NOT_QUARANTINED
+    if not engine_supported:
+        return codes.REASON_UNSUPPORTED_ENGINE
+    if progress is None:
+        return codes.REASON_NO_PARTIAL_PROGRESS
+    # La sentencia que falló es la siguiente a las aplicadas: si es la última, no hay qué retomar.
+    if progress["applied_statements"] + 1 >= progress["total_statements"]:
+        return codes.REASON_LAST_STATEMENT
+    return None
+
+
+def _mark_failed_blocked_reason(*, quarantined: bool, engine_supported: bool) -> str | None:
+    if not quarantined:
+        return codes.REASON_NOT_QUARANTINED
+    if not engine_supported:
+        return codes.REASON_UNSUPPORTED_ENGINE
+    return None
 
 
 def _clear_state_blocked_reason(

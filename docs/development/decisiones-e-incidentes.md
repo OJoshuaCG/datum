@@ -3217,3 +3217,68 @@ sentencia— está pendiente; mientras tanto se corrige la deriva en la base (qu
 La migración `f7b9d1e3a5c8` se probó con `Operations` de Alembic sobre SQLite y generando el SQL de MySQL en modo
 offline (comprueba `LONGTEXT` y que el `COMMENT` se conserve), no contra un MySQL/MariaDB real. No se midió el tiempo real
 por página del listado de versiones: el efecto esperado sale de lo que se deja de pedir, no de un cronómetro.
+
+## Verificación contra el esquema real: una acción aparte, solo lectura y honesta sobre sus límites
+
+**Por qué existe.** Una deriva (una columna creada a mano en UNA base) hacía fallar el `ADD COLUMN` de una versión
+aplicada en otras 10. El diagnóstico no podía decir si el objeto ya existía porque no abre conexión al motor, y las salidas
+disponibles (limpiar el estado, editar el SQL compartido) o volvían a fallar o marcaban divergentes a las demás bases.
+
+**Aparte y explícita (`POST .../recovery/verify`), no dentro del `GET`.** El diagnóstico sigue sin tocar el motor: es lo que se
+mira cuando el motor puede ser lo que falla. La verificación es una acción con capacidad (`blueprints.apply`, porque usa la
+credencial privilegiada), `10/minute` y auditada.
+
+**La lectura la hace el gateway, no el MCP.** El MCP filtra por «cerrada a agentes» (`target_resolution`) y una base cerrada
+devuelve 403; el gateway administra la base y no tiene ese filtro. Solo `SELECT` sobre `INFORMATION_SCHEMA`, con el nombre de
+tabla como parámetro enlazado (viene de SQL de blueprint: nunca se concatena), una consulta por tabla.
+
+**Las sentencias salen de `MigrationRunner.statement_lists`**, la misma fuente que el checkpoint y la reanudación: el `seq` de
+cada resultado ES el índice del checkpoint, con o sin manifiesto. Un splitter propio habría podido numerar distinto.
+
+**`present_same` significa «lo comparado coincide», no «idéntico».** Cada resultado trae `compared` y `not_compared`. No se
+compara la posición de la columna (`AFTER`), los índices y claves foráneas de un `CREATE TABLE` ni el charset de tabla. Lo que no
+se sabe comprobar es `not_verifiable` con su razón y NUNCA se trata como presente. `ALTER … MODIFY … ENUM … ALGORITHM=INSTANT`
+lo degrada sqlglot a `Command`, así que se lee a mano y solo se acepta un `ENUM` de una sola acción, comparando la lista completa
+y en orden (un valor nuevo se agrega siempre al final y una lista distinta reinterpreta filas sin error).
+
+**Solo MySQL/MariaDB.** En PostgreSQL todo es `not_verifiable`/`unsupported_engine`: el tipo sale de `str(c["type"])` y no hay
+`format_type`, así que afirmar «misma definición» sería adivinar.
+
+### Lo que NO se verificó
+Las consultas a `INFORMATION_SCHEMA` y el `SET SESSION TRANSACTION READ ONLY` se probaron con una conexión simulada, no contra
+un MySQL/MariaDB real. La normalización de tipos (ancho de enteros en MySQL 8.0.19+ vs MariaDB, `COLUMN_DEFAULT` entrecomillado
+en MariaDB) sale de la documentación de los motores y del código, no de una comparación contra una base real: el primer uso real
+en staging debe confirmarla.
+
+## Cerrar una deriva: dar por hecha una sentencia y dar por aplicada la versión, siempre reverificando
+
+**Por qué dos acciones nuevas y no `stamp` ni editar el SQL.** `apply?force` REINTENTA la sentencia que falló (no la salta), así
+que una deriva —el objeto ya estaba— la hace fallar siempre en el mismo punto. `stamp` con `force` borra TODOS los checkpoints
+(destruye lo que se quiere conservar) y afirma lo que se le dice. Editar el SQL compartido de una versión aplicada en N bases no
+corrige ninguna y marca la versión como divergente de forma permanente.
+
+**`skip-statement` avanza el checkpoint SIN ejecutar, y el servidor lo comprueba.** No se fía de la confirmación del operador:
+dentro del advisory lock del apply (`runner.advisory_lock`, la misma clave por BD) relee el checkpoint y el esquema real y solo
+avanza si la sentencia está `present_same`. `record_statement` no toma lock por sí mismo y competiría con un `apply` en curso, de
+ahí el lock y la relectura bajo él. La auditoría de intención va antes de mutar (fail-closed), como `reconcile_partial`.
+
+**La última sentencia queda fuera (`last_statement`).** Con el checkpoint en `last == total`, `_resolve_resume_offset` devuelve 0
+y el apply reejecutaría TODA la versión. Para ese caso la salida es `mark-applied`, que da la versión entera por aplicada.
+
+**`mark-applied` delega en el `stamp` existente** (con `force`) tras exigir `present_same` en TODAS las sentencias y sin truncado.
+La comprobación y el stamp no son atómicos (el stamp toma su propio lock); se acepta porque lo comprobado es el esquema que la
+persona acaba de ver y una carrera exigiría que alguien lo cambie en ese instante.
+
+**La disponibilidad en `actions[]` no es una afirmación sobre el esquema.** El diagnóstico no abre conexión, así que
+`skip_statement` y `mark_failed_version` solo dicen «se pueden intentar» (cuarentena, motor soportado, hay una sentencia
+siguiente). Quien decide es la verificación del servidor, que rechaza con su razón. `schema_not_verified` deja de ser una razón
+del servidor.
+
+**Límite conocido (v1):** `skip-statement` no cubre la sentencia 1 sin checkpoint previo (falló la primera): ahí no hay avance que
+mover y el diagnóstico responde `no_partial_progress`.
+
+### Lo que NO se verificó
+Las dos acciones se probaron con una conexión y un advisory lock simulados, no contra un MySQL/MariaDB real ni con un `apply`
+concurrente real. Que `GET_LOCK` serialice de verdad `skip-statement` contra un `apply` en curso se infiere del código del runner,
+no se midió.
+

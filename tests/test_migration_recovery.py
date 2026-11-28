@@ -183,8 +183,10 @@ def test_actions_of_a_healthy_database_without_progress():
         "reconcile": (False, codes.REASON_NO_PARTIAL_PROGRESS),
         "edit_version": (True, None),
         "clear_state": (False, codes.REASON_NOT_QUARANTINED),
-        "mark_failed_version": (False, codes.REASON_SCHEMA_NOT_VERIFIED),
+        "skip_statement": (False, codes.REASON_NOT_QUARANTINED),
+        "mark_failed_version": (False, codes.REASON_NOT_QUARANTINED),
         "apply": (True, None),
+        "apply_force": (False, codes.REASON_NOT_QUARANTINED),
     }
 
 
@@ -196,8 +198,12 @@ def test_actions_of_a_quarantined_database_with_reconcilable_progress():
         "edit_version": (False, codes.REASON_PARTIAL_PROGRESS_BLOCKS_EDIT),
         # Hay una vía que SÍ deshace: limpiar el estado no deshace nada, así que se bloquea.
         "clear_state": (False, codes.REASON_RECONCILE_FIRST),
-        "mark_failed_version": (False, codes.REASON_SCHEMA_NOT_VERIFIED),
+        # 2 de 3 aplicadas: la que falló es la 3.ª y última, así que no hay qué retomar.
+        "skip_statement": (False, codes.REASON_LAST_STATEMENT),
+        "mark_failed_version": (True, None),
         "apply": (False, codes.REASON_QUARANTINED),
+        # El cierre de una reconciliación hecha a mano: retoma y reintenta la sentencia que falló.
+        "apply_force": (True, None),
     }
 
 
@@ -252,15 +258,32 @@ def test_reconcile_blocked_carries_the_plan_reason_code(reason_code):
     assert actions["reconcile"] == (False, reason_code)
 
 
-def test_mark_failed_version_is_never_available_in_this_phase():
-    for quarantined in (True, False):
-        for progress in (None, _progress()):
-            actions = _by_key(
-                recovery.compute_actions(
-                    quarantined=quarantined, progress=progress, has_previous_version=True
-                )
-            )
-            assert actions["mark_failed_version"] == (False, codes.REASON_SCHEMA_NOT_VERIFIED)
+def test_skip_statement_needs_quarantine_supported_engine_progress_and_a_next_statement():
+    def reason(**kwargs):
+        defaults = dict(
+            quarantined=True, progress=_progress(applied_statements=1), has_previous_version=True
+        )
+        defaults.update(kwargs)
+        return _by_key(recovery.compute_actions(**defaults))["skip_statement"]
+
+    # 1 de 3 aplicada: la que falló es la 2.ª y todavía queda la 3.ª por retomar.
+    assert reason() == (True, None)
+    assert reason(quarantined=False) == (False, codes.REASON_NOT_QUARANTINED)
+    assert reason(engine_supported=False) == (False, codes.REASON_UNSUPPORTED_ENGINE)
+    assert reason(progress=None) == (False, codes.REASON_NO_PARTIAL_PROGRESS)
+    # Si la que falló es la última, la salida es dar la versión entera por aplicada.
+    assert reason(progress=_progress(applied_statements=2)) == (False, codes.REASON_LAST_STATEMENT)
+
+
+def test_mark_failed_version_is_attemptable_only_in_quarantine_on_a_supported_engine():
+    def reason(**kwargs):
+        defaults = dict(quarantined=True, progress=None, has_previous_version=True)
+        defaults.update(kwargs)
+        return _by_key(recovery.compute_actions(**defaults))["mark_failed_version"]
+
+    assert reason() == (True, None)
+    assert reason(quarantined=False) == (False, codes.REASON_NOT_QUARANTINED)
+    assert reason(engine_supported=False) == (False, codes.REASON_UNSUPPORTED_ENGINE)
 
 
 def test_every_blocked_reason_is_in_the_closed_vocabulary():

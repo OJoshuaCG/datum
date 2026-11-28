@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.models.enums import EngineType
+from app.schemas.model_migration import MigrationStatusOut
 from app.services.db_admin.migration_recovery import (
     ActionKey,
     DatabaseState,
@@ -110,8 +111,9 @@ class RecoveryStatementOut(BaseModel):
     verification: Literal["not_checked"] = Field(
         "not_checked",
         description=(
-            "Siempre 'not_checked' en esta fase: la lectura del esquema real por objeto no está "
-            "implementada. El campo existe para no romper el contrato cuando exista."
+            "Siempre 'not_checked' en el diagnóstico: el GET no abre conexión al motor. La "
+            "comprobación contra el esquema real se pide aparte con "
+            "``POST .../migrations/recovery/verify``."
         ),
     )
 
@@ -188,3 +190,119 @@ class RecoveryOut(BaseModel):
     attempts: list[RecoveryAttemptOut] = Field(default_factory=list)
     blueprint_databases: RecoveryBlueprintDatabasesOut
     actions: list[RecoveryActionOut]
+
+
+# --------------------------------------------------------------------------- #
+# POST /managed-databases/{db_id}/migrations/recovery/verify                   #
+# --------------------------------------------------------------------------- #
+VerificationVerdict = Literal[
+    "present_same", "present_different", "missing", "not_verifiable"
+]
+
+
+class RecoveryVerifyIn(BaseModel):
+    version: str = Field(
+        ...,
+        pattern=r"^\d{4,10}$",
+        description="Versión del blueprint cuyas sentencias se comprueban (la que falló).",
+    )
+
+
+class RecoveryVerifyDifferenceOut(BaseModel):
+    object: str = Field(..., description="``tabla.objeto`` al que se refiere la diferencia.")
+    field: str = Field(..., description="Qué difiere: type, nullable, default, comment, columns…")
+    expected: str = Field(..., description="Lo que la sentencia define (recortado).")
+    actual: str = Field(..., description="Lo que hay en la base (recortado).")
+
+
+class RecoveryVerifyStatementOut(BaseModel):
+    seq: int = Field(..., description="Número de sentencia, 1-based: el índice del checkpoint.")
+    sql_preview: str
+    verification: VerificationVerdict
+    reason: str | None = Field(
+        None, description="Solo con ``not_verifiable``: por qué no se sabe comprobar (código)."
+    )
+    objects: list[str] = Field(default_factory=list)
+    differences: list[RecoveryVerifyDifferenceOut] = Field(default_factory=list)
+    compared: list[str] = Field(
+        default_factory=list, description="Qué se comparó: «misma definición» es solo sobre esto."
+    )
+    not_compared: list[str] = Field(
+        default_factory=list, description="Qué NO se comparó (posición, índices, claves foráneas…)."
+    )
+    checkpoint_applied: bool | None = Field(
+        None,
+        description=(
+            "Si el checkpoint de la BD registra esta sentencia como ya ejecutada. ``None`` si no "
+            "hay checkpoint de esta versión."
+        ),
+    )
+
+
+class RecoveryVerifySummaryOut(BaseModel):
+    total: int
+    present_same: int
+    present_different: int
+    missing: int
+    not_verifiable: int
+
+
+class RecoveryVerifyOut(BaseModel):
+    managed_database_id: int
+    database_name: str
+    version: str
+    engine: EngineType
+    verified_at: datetime
+    truncated: bool = Field(
+        False, description="``true`` si la versión tiene más sentencias que el tope verificado."
+    )
+    all_present_same: bool = Field(
+        ...,
+        description=(
+            "Todas las sentencias están ``present_same``: lo comparado coincide en cada una. "
+            "Es la condición para dar la versión por aplicada."
+        ),
+    )
+    summary: RecoveryVerifySummaryOut
+    statements: list[RecoveryVerifyStatementOut]
+
+
+# --------------------------------------------------------------------------- #
+# POST .../recovery/skip-statement  y  POST .../recovery/mark-applied          #
+# --------------------------------------------------------------------------- #
+class RecoverySkipIn(BaseModel):
+    version: str = Field(..., pattern=r"^\d{4,10}$")
+    statement: int = Field(..., ge=1, description="Sentencia (1-based) que se da por hecha.")
+    confirm_version: str = Field(
+        ..., description="Tiene que ser EXACTAMENTE ``version`` (confirmación escrita)."
+    )
+    confirm_statement: int = Field(
+        ..., description="Tiene que ser EXACTAMENTE ``statement`` (confirmación escrita)."
+    )
+
+
+class RecoverySkipOut(BaseModel):
+    managed_database_id: int
+    version: str
+    statement: int
+    total_statements: int
+    last_statement_index: int = Field(
+        ..., description="Dónde quedó el checkpoint: la sentencia dada por hecha."
+    )
+    remaining_statements: int
+    next_action: str = Field(
+        ..., description="Acción con la que se continúa (``apply_force``: retoma en la siguiente)."
+    )
+
+
+class RecoveryMarkAppliedIn(BaseModel):
+    version: str = Field(..., pattern=r"^\d{4,10}$")
+    confirm_version: str = Field(
+        ..., description="Tiene que ser EXACTAMENTE ``version`` (confirmación escrita)."
+    )
+
+
+class RecoveryMarkAppliedOut(BaseModel):
+    verification: RecoveryVerifySummaryOut
+    status: MigrationStatusOut
+

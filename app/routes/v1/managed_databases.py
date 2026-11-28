@@ -38,7 +38,15 @@ from app.schemas.managed_database import (
     ManagedDatabaseUpdate,
     ReassignOwnerIn,
 )
-from app.schemas.migration_recovery import RecoveryOut
+from app.schemas.migration_recovery import (
+    RecoveryMarkAppliedIn,
+    RecoveryMarkAppliedOut,
+    RecoveryOut,
+    RecoverySkipIn,
+    RecoverySkipOut,
+    RecoveryVerifyIn,
+    RecoveryVerifyOut,
+)
 from app.schemas.model_migration import (
     MigrationApplyOut,
     MigrationHistoryOut,
@@ -894,3 +902,86 @@ def migration_recovery(actor: BlueprintsRead, db_id: int):
         db_id, include_databases=actor.has(Capability.DATABASES_READ)
     )
     return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/verify",
+    response_model=ApiResponse[RecoveryVerifyOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_verify(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoveryVerifyIn
+):
+    """
+    Comprueba, **contra el esquema real de la BD**, lo que cada sentencia de la versión crea: si
+    ya existe y con la misma definición (``present_same``), difiere (``present_different``), falta
+    (``missing``) o no se sabe comprobar (``not_verifiable``, con su razón).
+
+    **Solo lectura**: ``SELECT`` sobre ``INFORMATION_SCHEMA`` con la credencial del gateway (no la
+    de los agentes, así que una BD cerrada a agentes también se verifica). Es la única parte de la
+    recuperación que abre conexión al motor; el ``GET .../recovery`` sigue sin hacerlo. Solo
+    MySQL/MariaDB: en otro motor todo es ``not_verifiable``/``unsupported_engine``.
+
+    Lo comparado viaja en ``compared`` y lo que NO se comparó (posición de columna, índices y claves
+    foráneas de un ``CREATE TABLE``) en ``not_compared``: «misma definición» es sobre lo primero.
+    Auditado. Sin tool del MCP, igual que el diagnóstico.
+    """
+    data = MigrationRecoveryController().verify(db_id, version=body.version, admin=actor)
+    return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/skip-statement",
+    response_model=ApiResponse[RecoverySkipOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_skip_statement(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoverySkipIn
+):
+    """
+    Da por hecha la sentencia ``statement`` de la versión que falló: avanza el checkpoint de la BD
+    de ``statement - 1`` a ``statement`` **sin ejecutarla**, porque su efecto ya está en el esquema real.
+
+    **El servidor lo comprueba**: dentro del advisory lock del apply lee el esquema y solo avanza si la
+    sentencia está ``present_same``; si no, 409 ``migration.skip_not_verified`` con el veredicto y las
+    diferencias. Doble confirmación escrita (``confirm_version`` y ``confirm_statement``, 422
+    ``migration.recovery_confirm_mismatch``). 409 ``migration.skip_not_allowed`` con ``reason``:
+    ``unsupported_engine``, ``out_of_range``, ``last_statement`` (ahí la salida es ``mark-applied``),
+    ``not_resumable``, ``not_failed_version``, ``checkpoint_mismatch``, ``checksum_mismatch``.
+
+    No toca la cuarentena: se continúa con ``POST .../apply?force=true``, que retoma en ``statement + 1``.
+    Auditado fail-closed (la intención se registra ANTES de mutar). Solo MySQL/MariaDB.
+    """
+    data = MigrationRecoveryController().skip_statement(
+        db_id,
+        version=body.version,
+        statement=body.statement,
+        confirm_version=body.confirm_version,
+        confirm_statement=body.confirm_statement,
+        admin=actor,
+    )
+    return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/mark-applied",
+    response_model=ApiResponse[RecoveryMarkAppliedOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_mark_applied(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoveryMarkAppliedIn
+):
+    """
+    Da la versión **entera** por aplicada (stamp con ``force`` a esa versión), pero solo si el esquema
+    real tiene TODAS sus sentencias (``present_same`` en cada una, sin truncar). Si no, 409
+    ``migration.mark_applied_not_verified`` con el resumen y la primera sentencia que no coincide.
+
+    A diferencia de ``POST .../stamp``, que afirma lo que se le dice, acá el servidor lo comprueba
+    antes. Borra el avance guardado y la cuarentena (es el stamp de siempre). Confirmación escrita
+    ``confirm_version``. Auditado fail-closed. Solo MySQL/MariaDB.
+    """
+    data = MigrationRecoveryController().mark_applied(
+        db_id, version=body.version, confirm_version=body.confirm_version, admin=actor
+    )
+    return success(data=data)
+
