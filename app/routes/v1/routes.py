@@ -23,6 +23,7 @@ from app.routes.v1 import (
     environments,
     managed_databases,
     model_migrations,
+    operations,
     permission_profiles,
     release_channels,
     privileges,
@@ -35,6 +36,7 @@ from app.routes.v1 import (
 router = APIRouter()
 
 router.include_router(auth.router)
+router.include_router(operations.router)
 router.include_router(authz.router)
 router.include_router(api_tokens.router)
 router.include_router(integration_tokens.router)
