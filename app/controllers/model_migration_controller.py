@@ -37,7 +37,7 @@ from app.core.environments import (
     SNAPSHOT_MAX_SQL_PER_VERSION,
 )
 from app.core.logger import get_logger
-from app.core.remote_engine import UNKNOWN_DATABASE_CODES, ServerTarget
+from app.core.remote_engine import UNKNOWN_DATABASE_CODES, ServerTarget, is_server_unreachable
 from app.exceptions import AppHttpException
 from app.models.audit_log import AuditLog
 from app.models.database_migration_history import DatabaseMigrationHistory
@@ -491,6 +491,10 @@ class ModelMigrationController:
 
         runner = MigrationRunner()
         blocking: list[dict] = []
+        # Servidores que ya no respondieron en ESTE recorrido: sus demás BDs se dan por ilegibles
+        # sin reconectar. El veredicto es el mismo (todas iban a fallar y «ilegible» bloquea);
+        # solo llega antes: con un servidor mudo, cada BD pagaba el connect timeout completo.
+        unreachable_servers: set[int] = set()
         for db_id in sorted(db_ids):
             md = (
                 session.query(ManagedDatabase)
@@ -500,12 +504,19 @@ class ModelMigrationController:
             if md is None:
                 blocking.append({"managed_database_id": db_id, "reason": freeze_codes.REASON_UNKNOWN_DATABASE})
                 continue
+            if md.server_id in unreachable_servers:
+                blocking.append(
+                    {"managed_database_id": db_id, "reason": freeze_codes.REASON_UNREADABLE}
+                )
+                continue
             try:
                 server = get_server_or_404(session, md.server_id)
                 current = runner.get_current_version(
                     build_target(server), md.name, model.slug
                 )
-            except Exception:
+            except Exception as exc:
+                if is_server_unreachable(exc):
+                    unreachable_servers.add(md.server_id)
                 # No se distingue el motivo a propósito: el mensaje del motor puede llevar
                 # host, usuario o fragmentos de sentencia (criterio R4 del módulo). El
                 # detalle va al log con el Request ID.
@@ -735,6 +746,51 @@ class ModelMigrationController:
         down = data.get("down_sql", m.down_sql)
         return compute_checksum(up, my, pg, down, m.version)
 
+    @staticmethod
+    def _reject_partial_progress(m: ModelMigration, *, model_id: int, version: str) -> None:
+        """409 si alguna BD tiene un checkpoint INCOMPLETO de ``m``; si no, no hace nada.
+
+        Una aplicación PARCIAL (algunas sentencias del ``up_sql`` ACTUAL ya commitearon en
+        alguna BD, pero no todas) tampoco es segura de editar, aunque
+        ``_has_successful_application`` diga False (solo mira aplicaciones EXITOSAS): un
+        resume posterior interpretaría los índices del checkpoint contra un SQL distinto del
+        que efectivamente corrió, y el esquema se corrompe en silencio.
+
+        Solo lee la BD del gateway. Por eso se corre ANTES de ``_still_applied_live`` y al
+        inicio del preview: un preview que no lo revisara emitiría un token que el PATCH
+        rechaza después.
+        """
+        incomplete = migration_progress.incomplete_progress_for_migration(m.id, direction="up")
+        if not incomplete:
+            return
+        detail = ", ".join(
+            f"BD {row['managed_database_id']} "
+            f"({row['last_statement_index']}/{row['total_statements']} sentencias)"
+            for row in incomplete
+        )
+        raise AppHttpException(
+            message=(
+                "No se puede modificar el SQL: hay una aplicación PARCIAL en "
+                f"curso ({detail}). Reintente 'apply' sobre esa BD (retoma "
+                "automáticamente) hasta que complete, o límpielo con "
+                "'stamp?force=true' antes de editar."
+            ),
+            status_code=409,
+            # ``incomplete_progress`` va también en public_context: es el dato con el que la UI
+            # puede ofrecer el CTA correcto (reintentar el apply sobre ESA BD), y en
+            # ``context`` solo existiría en development.
+            public_context={
+                "code": freeze_codes.CODE_PARTIAL_APPLICATION,
+                "version": version,
+                "incomplete_progress": incomplete,
+            },
+            context={
+                "model_id": model_id,
+                "version": version,
+                "incomplete_progress": incomplete,
+            },
+        )
+
     @classmethod
     def _authorize_applied_edit(
         cls,
@@ -855,6 +911,9 @@ class ModelMigrationController:
             # ``touched_engine`` tiene que reflejar si se CONTACTÓ el motor, no si el
             # resultado fue bloqueante: con historial se abre conexión aunque después todas
             # las BDs estén por debajo de la versión y ``blocking`` salga vacío.
+            # Mismo orden que el PATCH: el avance parcial primero (sin conexiones). Sin esto el
+            # preview emitiría un token que el PATCH rechaza con 409 después de otra lectura.
+            self._reject_partial_progress(m, model_id=model_id, version=version)
             consulted_engine = self._has_successful_application(session, m.id)
             blocking = self._still_applied_live(session, m) if consulted_engine else []
             resulting = self._resulting_checksum(m, data)
@@ -1745,6 +1804,13 @@ class ModelMigrationController:
             # PATCH que solo toca el nombre.
             # ``diverging`` queda con las BDs que este PATCH vuelve divergentes: ya no
             # van a coincidir con el SQL que la versión declara. Es lo que se audita.
+            # El avance parcial se revisa ANTES de leer los motores: sale de la BD del gateway
+            # (sin conexiones) y su 409 no depende de lo que digan las bases. Revisarlo
+            # después hacía esperar la lectura en vivo (con un servidor caído, un timeout por
+            # BD) para terminar en un 409 que ya se podía responder.
+            if sql_fields_changing:
+                self._reject_partial_progress(m, model_id=model_id, version=version)
+
             diverging: list[dict] = []
             if applied_successfully and sql_fields_changing:
                 blocking = self._still_applied_live(session, m)
@@ -2117,6 +2183,9 @@ class ModelMigrationController:
         # Solo se guardan los que se armaron bien: si falla, cada BD de ese servidor vuelve a
         # intentarlo y queda ilegible por su cuenta, igual que sin caché.
         target_by_server_id: dict[int, ServerTarget] = {}
+        # Igual que en ``_still_applied_live``: tras el primer «el servidor no responde», sus
+        # demás BDs quedan ilegibles (bloquean, fail-closed) sin pagar otro connect timeout.
+        unreachable_servers: set[int] = set()
         states: list[dict] = []
         for md in rows:
             state = {
@@ -2135,6 +2204,10 @@ class ModelMigrationController:
                 # base": ni bloquea ni entra en el plan de stamps. NO se toca
                 # ``database_exists``, que significa otra cosa (la base no está en el motor)
                 # y acá simplemente no se comprobó.
+                states.append(state)
+                continue
+            if md.server_id in unreachable_servers:
+                state["readable"] = False
                 states.append(state)
                 continue
             try:
@@ -2158,7 +2231,9 @@ class ModelMigrationController:
                     if md.name in get_adapter(target).list_databases():
                         raise
                     state["database_exists"] = False
-            except Exception:
+            except Exception as exc:
+                if is_server_unreachable(exc):
+                    unreachable_servers.add(md.server_id)
                 # No se distingue el motivo a propósito: el mensaje del motor puede llevar
                 # host, usuario o fragmentos de sentencia (criterio R4 del módulo). El
                 # detalle va al log con el Request ID.
