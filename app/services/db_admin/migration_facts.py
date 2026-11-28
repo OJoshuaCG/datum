@@ -33,6 +33,8 @@ entrada de esa comprobación.
 from __future__ import annotations
 
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -465,3 +467,40 @@ def quick_facts(sql: str) -> QuickFacts:
     if len(sql.encode("utf-8")) > _CACHE_MAX_SQL_BYTES:
         return _quick_facts_uncached(sql)
     return _quick_facts_cached(sql)
+
+
+# --------------------------------------------------------------------------- #
+# Memoria por CHECKSUM                                                         #
+# --------------------------------------------------------------------------- #
+# ``quick_facts`` memoiza por TEXTO del SQL, y por eso no sirve para un listado que no quiere
+# cargar el SQL: para tener la clave hay que traer los cinco ``LONGTEXT`` de cada fila. El
+# ``checksum`` de la versión (SHA-256 del SQL base, los overrides, el rollback y la versión) es
+# una clave que SÍ viaja en la fila liviana, y es estrictamente más fina que el ``up_sql``: si
+# el checksum no cambió, el ``up_sql`` tampoco, así que los hechos no pueden haber cambiado.
+# Vale para cualquier tamaño de SQL (el tope de ``_CACHE_MAX_SQL_BYTES`` protege la memoria
+# retenida por el TEXTO; acá solo se retiene un ``QuickFacts`` diminuto).
+_BY_CHECKSUM_MAX = 4096
+_by_checksum: OrderedDict[str, QuickFacts] = OrderedDict()
+_by_checksum_lock = threading.Lock()
+
+
+def cached_quick_facts(checksum: str | None) -> QuickFacts | None:
+    """Hechos ya calculados para este checksum, o ``None`` si hay que calcularlos."""
+    if not checksum:
+        return None
+    with _by_checksum_lock:
+        facts = _by_checksum.get(checksum)
+        if facts is not None:
+            _by_checksum.move_to_end(checksum)
+        return facts
+
+
+def remember_quick_facts(checksum: str | None, facts: QuickFacts) -> None:
+    """Guarda los hechos de un checksum (LRU acotado). Sin checksum no se memoiza."""
+    if not checksum:
+        return
+    with _by_checksum_lock:
+        _by_checksum[checksum] = facts
+        _by_checksum.move_to_end(checksum)
+        while len(_by_checksum) > _BY_CHECKSUM_MAX:
+            _by_checksum.popitem(last=False)

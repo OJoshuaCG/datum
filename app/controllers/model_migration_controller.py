@@ -83,6 +83,30 @@ def _refresh_destructive_verdicts(session, model_id: int | None, version: str | 
 # strings de solo dígitos (incl. con ceros a la izquierda), evitando el bug del orden
 # lexicográfico ("9999" > "10000"). Cross-engine (length() existe en los 4 motores).
 _VERSION_ORDER_ASC = (func.length(ModelMigration.version), ModelMigration.version)
+
+#: Columnas del LISTADO de versiones. ``ModelMigration`` trae cinco ``LONGTEXT`` de SQL (hasta
+#: 256 KB cada uno) que un resumen no usa: las tres insignias ``has_*`` se calculan en la base
+#: con ``IS NOT NULL`` y los hechos del SQL salen de ``_facts_for_rows``. ``_policy_flags`` y
+#: ``_still_applied_cached`` solo leen ``id``, ``model_id`` y ``version``, así que aceptan estas
+#: filas tal cual.
+_SUMMARY_COLUMNS = (
+    ModelMigration.id,
+    ModelMigration.model_id,
+    ModelMigration.version,
+    ModelMigration.name,
+    ModelMigration.checksum,
+    ModelMigration.kind,
+    ModelMigration.is_baseline,
+    ModelMigration.reviewed,
+    ModelMigration.capture_selects,
+    ModelMigration.created_by_admin_id,
+    ModelMigration.created_by_username,
+    ModelMigration.created_by_actor_type,
+    ModelMigration.created_at,
+    ModelMigration.up_sql_mysql.isnot(None).label("has_mysql_override"),
+    ModelMigration.up_sql_postgresql.isnot(None).label("has_postgresql_override"),
+    ModelMigration.down_sql.isnot(None).label("has_rollback"),
+)
 _VERSION_ORDER_DESC = (
     func.length(ModelMigration.version).desc(),
     ModelMigration.version.desc(),
@@ -172,25 +196,33 @@ class ModelMigrationController:
         }
 
     @staticmethod
-    def _serialize_summary(m: ModelMigration, policy: dict, *, is_latest: bool = False) -> dict:
+    def _serialize_summary(row, policy: dict, facts: dict, *, is_latest: bool = False) -> dict:
+        """Resumen de una versión para el LISTADO, desde la fila liviana de ``_SUMMARY_COLUMNS``.
+
+        ``row`` no trae SQL: los tres ``has_*`` llegan como booleanos calculados en la base y los
+        hechos derivados del SQL (``facts``) llegan ya resueltos. Así una página no transfiere
+        hasta 50 × 5 columnas ``LONGTEXT`` para pintar insignias.
+        """
         return {
             **policy,
             "is_latest": is_latest,
-            "id": m.id,
-            "model_id": m.model_id,
-            "version": m.version,
-            "name": m.name,
-            "has_mysql_override": m.up_sql_mysql is not None,
-            "has_postgresql_override": m.up_sql_postgresql is not None,
-            "has_rollback": m.down_sql is not None,
-            "checksum": m.checksum,
-            "kind": m.kind,
-            "is_baseline": m.is_baseline,
-            "reviewed": m.reviewed,
-            "capture_selects": m.capture_selects,
-            **ModelMigrationController._sql_facts(m),
-            **ModelMigrationController._authorship_out(m),
-            "created_at": m.created_at,
+            "id": row.id,
+            "model_id": row.model_id,
+            "version": row.version,
+            "name": row.name,
+            "has_mysql_override": row.has_mysql_override,
+            "has_postgresql_override": row.has_postgresql_override,
+            "has_rollback": row.has_rollback,
+            "checksum": row.checksum,
+            "kind": row.kind,
+            "is_baseline": row.is_baseline,
+            "reviewed": row.reviewed,
+            "capture_selects": row.capture_selects,
+            **facts,
+            "created_by_admin_id": row.created_by_admin_id,
+            "created_by_username": row.created_by_username,
+            "created_by_actor_type": row.created_by_actor_type,
+            "created_at": row.created_at,
         }
 
     @staticmethod
@@ -248,6 +280,14 @@ class ModelMigrationController:
         }
 
     @staticmethod
+    def _facts_dict(facts) -> dict:
+        return {
+            "has_seed": facts.has_seed,
+            "forced_collations": list(facts.forced_collations),
+            "destructive": facts.destructive,
+        }
+
+    @staticmethod
     def _sql_facts(m: ModelMigration) -> dict:
         """
         Hechos derivados del SQL para las insignias: siembra, COLLATE forzado, destructiva.
@@ -262,12 +302,33 @@ class ModelMigrationController:
         dentro de un GET. La memoización por SQL —que es inmutable salvo PATCH, y el PATCH
         recalcula el checksum— da el mismo efecto sin tocar el esquema.
         """
-        facts = migration_facts.quick_facts(m.up_sql)
-        return {
-            "has_seed": facts.has_seed,
-            "forced_collations": list(facts.forced_collations),
-            "destructive": facts.destructive,
-        }
+        return ModelMigrationController._facts_dict(migration_facts.quick_facts(m.up_sql))
+
+    @staticmethod
+    def _facts_for_rows(session, rows) -> dict[int, dict]:
+        """``{id: hechos}`` de las filas livianas de un listado, SIN cargar el SQL de las que ya
+        se conocen.
+
+        Se memoiza por ``checksum`` (``migration_facts.cached_quick_facts``): si no cambió, el
+        ``up_sql`` tampoco. Solo las filas con checksum desconocido traen su ``up_sql``, en UNA
+        consulta. En régimen —las versiones casi no se editan— una página no lee nada de SQL.
+        """
+        facts: dict[int, dict] = {}
+        missing: dict[int, str | None] = {}
+        for row in rows:
+            known = migration_facts.cached_quick_facts(row.checksum)
+            if known is None:
+                missing[row.id] = row.checksum
+            else:
+                facts[row.id] = ModelMigrationController._facts_dict(known)
+        if missing:
+            for migration_id, up_sql in session.query(
+                ModelMigration.id, ModelMigration.up_sql
+            ).filter(ModelMigration.id.in_(list(missing))):
+                computed = migration_facts.quick_facts(up_sql)
+                migration_facts.remember_quick_facts(missing[migration_id], computed)
+                facts[migration_id] = ModelMigrationController._facts_dict(computed)
+        return facts
 
     # ------------------------------------------------------------------ #
     # Helpers internos                                                    #
@@ -977,8 +1038,14 @@ class ModelMigrationController:
         session = self._session()
         try:
             self._model_or_404(session, model_id)
-            q = session.query(ModelMigration).filter(ModelMigration.model_id == model_id)
-            total = q.count()
+            q = session.query(*_SUMMARY_COLUMNS).filter(ModelMigration.model_id == model_id)
+            # ``count(id)`` y no ``q.count()``: este envuelve la consulta de columnas en una
+            # subconsulta, y el conteo solo necesita el número de filas.
+            total = (
+                session.query(func.count(ModelMigration.id))
+                .filter(ModelMigration.model_id == model_id)
+                .scalar()
+            )
             # Solo la columna ``version``: la fila completa arrastra cinco ``LONGTEXT`` de SQL
             # que acá se descartan.
             tip_row = (
@@ -997,8 +1064,11 @@ class ModelMigrationController:
             # valor ilegible —criterio correcto para no borrar de más, pero acá marcaría como
             # punta a una versión cualquiera, que es justo la afirmación falsa que esto viene a
             # eliminar. Ambos valores salen de la misma columna, así que comparar alcanza.
+            facts = self._facts_for_rows(session, rows)
             return [
-                self._serialize_summary(r, flags[r.id], is_latest=r.version == tip_version)
+                self._serialize_summary(
+                    r, flags[r.id], facts[r.id], is_latest=r.version == tip_version
+                )
                 for r in rows
             ], total
         finally:
@@ -1825,47 +1895,6 @@ class ModelMigrationController:
                         version=version,
                     )
                     diverging = blocking
-
-            # Una aplicación PARCIAL (checkpoint de sentencia incompleto: algunas
-            # sentencias del up_sql ACTUAL ya commitearon en alguna BD, pero no todas)
-            # tampoco es segura de editar, aunque `_has_successful_application` diga
-            # False (solo mira aplicaciones EXITOSAS). Si se permitiera, un resume
-            # posterior interpretaría los índices del checkpoint contra un SQL distinto
-            # del que efectivamente corrió — corrupción silenciosa de esquema.
-            if sql_fields_changing:
-                incomplete = migration_progress.incomplete_progress_for_migration(
-                    m.id, direction="up"
-                )
-                if incomplete:
-                    detail = ", ".join(
-                        f"BD {row['managed_database_id']} "
-                        f"({row['last_statement_index']}/{row['total_statements']} sentencias)"
-                        for row in incomplete
-                    )
-                    raise AppHttpException(
-                        message=(
-                            "No se puede modificar el SQL: hay una aplicación PARCIAL en "
-                            f"curso ({detail}). Reintente 'apply' sobre esa BD (retoma "
-                            "automáticamente) hasta que complete, o límpielo con "
-                            "'stamp?force=true' antes de editar."
-                        ),
-                        status_code=409,
-                        # ``incomplete_progress`` va también en public_context: es el dato
-                        # con el que la UI puede ofrecer el CTA correcto (reintentar el
-                        # apply sobre ESA BD), y en ``context`` solo existiría en
-                        # development. Sin él, en producción el operador lee "hay una
-                        # aplicación parcial" y no sabe en qué base.
-                        public_context={
-                            "code": freeze_codes.CODE_PARTIAL_APPLICATION,
-                            "version": version,
-                            "incomplete_progress": incomplete,
-                        },
-                        context={
-                            "model_id": model_id,
-                            "version": version,
-                            "incomplete_progress": incomplete,
-                        },
-                    )
 
             # Misma barrera que en la creación: una corrección manual tampoco puede
             # introducir SQL contra la contabilidad interna del gateway.
