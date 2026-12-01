@@ -27,17 +27,17 @@ STATS: tuple[tuple[str, T], ...] = (
             "engines with parity: MySQL, MariaDB and PostgreSQL",
         ),
     ),
-    ("250+", T("endpoints en la API versionada", "endpoints in the versioned API")),
-    ("46", T("capacidades declaradas, una por acción", "declared capabilities, one per action")),
+    ("250+", T("operaciones disponibles en su API", "operations available in its API")),
+    ("46", T("permisos distintos, uno por acción", "distinct permissions, one per action")),
     (
         "5",
         T(
-            "roles: tres en cadena y dos globales separados",
-            "roles: three chained and two separate globals",
+            "roles, de solo consulta a responsable total",
+            "roles, from read-only to fully in charge",
         ),
     ),
-    ("4,400+", T("funciones de prueba en el backend", "test functions in the backend")),
-    ("27", T("módulos de funcionalidad en la SPA", "feature modules in the SPA")),
+    ("4,400+", T("pruebas automatizadas en el servidor", "automated tests on the server")),
+    ("27", T("módulos en la aplicación web", "modules in the web app")),
 )
 
 COMPARISONS: tuple[tuple[T, T, T, T], ...] = (
@@ -47,10 +47,10 @@ COMPARISONS: tuple[tuple[T, T, T, T], ...] = (
             "Cada quien corre su SQL y nadie sabe qué versión quedó en cada base.",
             "Everyone runs their own SQL and nobody knows which version each database ended up with.",
         ),
-        T("Versiones aplicadas con checkpoint", "Versions applied with a checkpoint"),
+        T("Versiones aplicadas y visibles", "Versions applied and visible"),
         T(
-            "Cada base sabe en qué versión está, dentro de sí misma, y el gateway lo muestra base por base.",
-            "Each database knows its version, inside itself, and the gateway shows it database by database.",
+            "Cada cambio es una versión, y Datum te muestra en qué versión está cada base.",
+            "Every change is a version, and Datum shows you which version each database is on.",
         ),
     ),
     (
@@ -59,10 +59,10 @@ COMPARISONS: tuple[tuple[T, T, T, T], ...] = (
             "Quien tiene la credencial puede hacer cualquier cosa en cualquier servidor.",
             "Whoever holds the credential can do anything on any server.",
         ),
-        T("Credencial cifrada y capacidades", "Encrypted credential and capabilities"),
+        T("Credencial guardada y roles", "Stored credential and roles"),
         T(
-            "La pseudo-root se cifra en reposo y nunca vuelve; cada persona puede solo lo que su rol le da, donde se lo da.",
-            "The pseudo-root is encrypted at rest and never comes back; each person can only do what their role allows, where it allows it.",
+            "La contraseña se guarda cifrada y nadie más necesita conocerla; cada persona puede solo lo que su rol le permite.",
+            "The password is stored encrypted and nobody else needs to know it; each person can only do what their role allows.",
         ),
     ),
     (
@@ -73,20 +73,20 @@ COMPARISONS: tuple[tuple[T, T, T, T], ...] = (
         ),
         T("Bloqueo y segundo aprobador", "Block and second approver"),
         T(
-            "Producción bloquea el SQL destructivo hasta que otra persona lo apruebe, y ningún interruptor lo saltea.",
-            "Production blocks destructive SQL until someone else approves it, and no switch bypasses that.",
+            "En producción, todo cambio que borra algo espera la aprobación de otra persona.",
+            "In production, any change that deletes something waits for someone else's approval.",
         ),
     ),
     (
         T("Una migración que muere a medias", "A migration that dies halfway"),
         T(
-            "MySQL no tiene DDL transaccional: queda medio aplicada y el reintento choca consigo mismo.",
-            "MySQL has no transactional DDL: it ends up half-applied and the retry collides with itself.",
+            "Queda medio aplicada, nadie sabe en qué paso se detuvo y reintentar empeora las cosas.",
+            "It ends up half-applied, nobody knows at which step it stopped and retrying makes things worse.",
         ),
         T("Cuarentena y recuperación guiada", "Quarantine and guided recovery"),
         T(
-            "La base se aísla, el avance queda guardado por sentencia y un panel explica qué pasó y qué hacer.",
-            "The database is isolated, progress is saved per statement and a panel explains what happened and what to do.",
+            "La base se aparta, el avance queda guardado y un panel explica qué pasó y qué hacer.",
+            "The database is set aside, progress is saved and a panel explains what happened and what to do.",
         ),
     ),
     (
@@ -95,10 +95,10 @@ COMPARISONS: tuple[tuple[T, T, T, T], ...] = (
             "Los cambios ocurren fuera de cualquier registro y se reconstruyen de memoria.",
             "Changes happen outside any record and are rebuilt from memory.",
         ),
-        T("Auditoría con Request ID", "Audit log with Request ID"),
+        T("Un registro de todo", "A record of everything"),
         T(
-            "Cada operación sensible queda registrada con actor, destino y resultado, incluidos los intentos negados.",
-            "Every sensitive operation is recorded with actor, target and outcome, denied attempts included.",
+            "Cada operación sensible queda registrada con quién, sobre qué y con qué resultado, incluidos los intentos rechazados.",
+            "Every sensitive operation is recorded with who, on what and with what outcome, rejected attempts included.",
         ),
     ),
 )
@@ -108,48 +108,48 @@ GUARDS: tuple[Card, ...] = (
         "shield-check",
         T("Decide el servidor", "The server decides"),
         T(
-            "Cada endpoint declara su capacidad y CI rechaza la ruta que no lo haga. La interfaz solo anticipa.",
-            "Every endpoint declares its capability and CI rejects any route that does not. The interface only anticipates.",
+            "Cada acción exige un permiso concreto y lo comprueba el servidor, no la pantalla.",
+            "Every action requires a specific permission and the server checks it, not the screen.",
         ),
     ),
     Card(
         "user-check",
-        T("Cuatro ojos", "Four eyes"),
+        T("Doble aprobación", "Double approval"),
         T(
-            "Dar owner, una global o una capacidad sensible queda pendiente hasta que otra persona lo apruebe.",
-            "Granting owner, a global or a sensitive capability stays pending until someone else approves it.",
+            "Dar más poder a alguien queda pendiente hasta que otra persona lo apruebe.",
+            "Giving someone more power stays pending until someone else approves it.",
         ),
     ),
     Card(
         "users",
-        T("Separación de deberes", "Separation of duties"),
+        T("Separación de funciones", "Separation of duties"),
         T(
-            "Quien escribe la política y lee la auditoría no puede operar producción ni repartir accesos.",
-            "Whoever writes policy and reads the audit log cannot operate production or hand out access.",
+            "Quien define las reglas de seguridad no puede operar producción ni repartir accesos.",
+            "Whoever defines the security rules cannot operate production or hand out access.",
         ),
     ),
     Card(
         "alert",
         T("Producción protegida", "Protected production"),
         T(
-            "El SQL destructivo espera una aprobación ajena; force es solo override de cuarentena.",
-            "Destructive SQL waits for someone else's approval; force is only a quarantine override.",
+            "Los cambios destructivos esperan una aprobación ajena, y ningún botón se salta esa regla.",
+            "Destructive changes wait for someone else's approval, and no button skips that rule.",
         ),
     ),
     Card(
         "eye-off",
-        T("Introspección sin filas", "Introspection without rows"),
+        T("Estructura sin exponer datos", "Structure without exposing data"),
         T(
-            "Inspeccionar lee estructura. Lo que sí mueve datos es explícito, confirmado y auditado.",
-            "Inspecting reads structure. Whatever does move data is explicit, confirmed and audited.",
+            "Explorar una base muestra su estructura, nunca su contenido. Mover datos siempre es explícito y queda registrado.",
+            "Exploring a database shows its structure, never its contents. Moving data is always explicit and recorded.",
         ),
     ),
     Card(
         "key",
-        T("Cifrado rotable", "Rotatable encryption"),
+        T("Credenciales cifradas", "Encrypted credentials"),
         T(
-            "Fernet con clave derivada por HKDF; la rotación vuelve a cifrar todo sin reiniciar.",
-            "Fernet with an HKDF-derived key; rotation re-encrypts everything without a restart.",
+            "Las contraseñas de tus servidores se guardan cifradas y la clave se rota sin detener el servicio.",
+            "Your servers' passwords are stored encrypted and the key is rotated without stopping the service.",
         ),
     ),
 )
@@ -159,8 +159,8 @@ def plane_diagram(page: Page) -> str:
     """Diagrama del plano de control: la SPA, el gateway y tres motores, con flujo animado."""
     label = page.attr(
         T(
-            "Diagrama: la SPA habla con el gateway, y el gateway con MySQL, MariaDB y PostgreSQL",
-            "Diagram: the SPA talks to the gateway, and the gateway to MySQL, MariaDB and PostgreSQL",
+            "Diagrama: tu equipo usa Datum, y Datum se conecta a MySQL, MariaDB y PostgreSQL",
+            "Diagram: your team uses Datum, and Datum connects to MySQL, MariaDB and PostgreSQL",
         )
     )
     spa = page.texts.register(T("Tu equipo", "Your team"))
@@ -229,29 +229,29 @@ def render(page: Page) -> str:
         (
             T("Registra el servidor", "Register the server"),
             T(
-                "Host, puerto, motor y una credencial pseudo-root que se guarda cifrada. Una prueba de conexión la valida.",
-                "Host, port, engine and a pseudo-root credential stored encrypted. A connection test validates it.",
+                "Dirección, motor y una credencial de administración que se guarda cifrada. Un botón comprueba la conexión.",
+                "Address, engine and an administration credential stored encrypted. One button checks the connection.",
             ),
         ),
         (
             T("Adopta lo que ya existe", "Adopt what already exists"),
             T(
-                "La reconciliación compara el motor con el inventario: adoptas sin recrear, clasificas por proyecto y entorno.",
-                "Reconciliation compares the engine with the inventory: you adopt without recreating and classify by project and environment.",
+                "Datum descubre las bases y usuarios que ya tienes; los sumas al inventario sin recrearlos.",
+                "Datum discovers the databases and users you already have; you add them to the inventory without recreating them.",
             ),
         ),
         (
             T("Versiona con un blueprint", "Version with a blueprint"),
             T(
-                "Deltas SQL numerados en estilo MySQL, traducidos solos a PostgreSQL, o un snapshot de una base existente.",
-                "Numbered SQL deltas in MySQL style, translated to PostgreSQL automatically, or a snapshot of an existing database.",
+                "Escribes cada cambio una vez, en SQL, y vale para MySQL y PostgreSQL. O partes de una base que ya funciona.",
+                "You write each change once, in SQL, and it works for MySQL and PostgreSQL. Or you start from a database that already works.",
             ),
         ),
         (
             T("Aplica a muchas bases", "Apply to many databases"),
             T(
-                "Dry-run primero, luego a una base, a un entorno o a todas, con checkpoint por sentencia y cuarentena.",
-                "Dry run first, then one database, one environment or all of them, with a per-statement checkpoint and quarantine.",
+                "Primero un ensayo; después a una base, a un entorno o a todas. Si algo falla, queda contenido.",
+                "A rehearsal first; then one database, one environment or all of them. If something fails, it stays contained.",
             ),
         ),
     )
@@ -267,7 +267,7 @@ def render(page: Page) -> str:
       <div>
         <span class="eyebrow">MySQL · MariaDB · PostgreSQL</span>
         <h1><span data-i18n>{page.texts.register(T("El plano de control", "The control plane"))}</span> <span class="gradient-text" data-i18n>{page.texts.register(T("de tu parque de bases de datos", "for your database fleet"))}</span></h1>
-        {page.tag("p", T("Datum registra tus servidores con una credencial pseudo-root y administra lo que vive adentro: bases, usuarios del motor, privilegios y el versionado del esquema de muchas bases a la vez. Sin cliente SQL, sin SSH y con cada operación pasando por guardas, aprobaciones y auditoría.", "Datum registers your servers with a pseudo-root credential and manages what lives inside them: databases, engine users, privileges and schema versioning across many databases at once. No SQL client, no SSH, and every operation goes through guards, approvals and an audit log."), "lead")}
+        {page.tag("p", T("Datum reúne tus servidores MySQL, MariaDB y PostgreSQL en un solo lugar y te deja administrar lo que vive adentro: bases, usuarios, permisos y la estructura de muchas bases a la vez. Sin entrar a cada servidor, y con cada operación pasando por controles, aprobaciones y un registro completo.", "Datum brings your MySQL, MariaDB and PostgreSQL servers into one place and lets you manage what lives inside them: databases, users, permissions and the structure of many databases at once. Without logging into each server, and with every operation going through controls, approvals and a complete record."), "lead")}
         <div class="button-row">
           <a class="button button-primary" href="#areas">{page.tag("span", T("Explorar funcionalidades", "Explore the features"))}{icon("arrow")}</a>
           <a class="button button-outline" href="{BACKEND_REPO}">{github_mark()}<span>Backend</span></a>
@@ -275,8 +275,8 @@ def render(page: Page) -> str:
         </div>
         <ul class="hero-meta" aria-label="{page.attr(T("Características destacadas", "Highlights"))}" data-i18n-attrs="aria-label">
           <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Esquemas versionados", "Versioned schemas"))}</li>
-          <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Cuatro ojos en lo sensible", "Four eyes on what matters"))}</li>
-          <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Introspección sin leer filas", "Introspection without reading rows"))}</li>
+          <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Doble aprobación en lo delicado", "Double approval where it matters"))}</li>
+          <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Estructura sin exponer datos", "Structure without exposing data"))}</li>
           <li class="chip"><span class="dot" aria-hidden="true"></span>{page.tag("span", T("Listo para agentes de IA", "Ready for AI agents"))}</li>
         </ul>
       </div>
@@ -305,21 +305,21 @@ def render(page: Page) -> str:
 
 <section id="areas" aria-labelledby="areas-titulo">
   <div class="container">
-    {section_head(page, T("Funcionalidades", "Features"), T("Seis áreas, una sola puerta", "Six areas, one single door"), T("Cada área tiene su propia página con capturas reales de la aplicación y los detalles de cómo funciona por dentro.", "Each area has its own page with real screenshots of the app and the details of how it works inside."), title_id="areas-titulo")}
+    {section_head(page, T("Funcionalidades", "Features"), T("Seis áreas, una sola puerta", "Six areas, one single door"), T("Cada área tiene su propia página con capturas reales de la aplicación y lo que puede hacer por tu equipo.", "Each area has its own page with real screenshots of the app and what it can do for your team."), title_id="areas-titulo")}
     <div class="areas">{area_cards}</div>
   </div>
 </section>
 
 <section class="section-alt" id="como-funciona" aria-labelledby="como-titulo">
   <div class="container">
-    {section_head(page, T("Cómo funciona", "How it works"), T("De un servidor registrado a un esquema alineado en todas tus bases", "From a registered server to a schema aligned across all your databases"), T("La SPA no tiene lógica de negocio ni de seguridad: todo lo decide el gateway, que guarda el inventario en su propia base de metadatos y habla con cada motor a través de un adaptador.", "The SPA holds no business or security logic: the gateway decides everything, keeps the inventory in its own metadata database and talks to each engine through an adapter."), title_id="como-titulo")}
+    {section_head(page, T("Cómo funciona", "How it works"), T("De un servidor registrado a un esquema alineado en todas tus bases", "From a registered server to a schema aligned across all your databases"), T("Tu equipo trabaja desde una aplicación web; Datum se conecta a cada servidor por ti y aplica las mismas reglas sin importar el motor.", "Your team works from a web app; Datum connects to each server for you and applies the same rules regardless of the engine."), title_id="como-titulo")}
     <ol class="steps">{steps_html}</ol>
   </div>
 </section>
 
 <section aria-labelledby="seguridad-titulo">
   <div class="container">
-    {section_head(page, T("Prudencia operativa", "Operational caution"), T("Las barreras no son opcionales ni decorativas", "The safeguards are neither optional nor decorative"), T("Las hace cumplir el servidor en cada petición. La interfaz las anticipa y explica por qué algo está deshabilitado.", "The server enforces them on every request. The interface anticipates them and explains why something is disabled."), title_id="seguridad-titulo")}
+    {section_head(page, T("Seguridad", "Security"), T("Las barreras no son opcionales ni decorativas", "The safeguards are neither optional nor decorative"), T("Se aplican en cada acción, sin excepciones, y la interfaz te explica por qué algo no está disponible.", "They apply to every action, without exceptions, and the interface explains why something is not available."), title_id="seguridad-titulo")}
     {guards(page, GUARDS)}
     <p class="note"><a href="accesos.html" data-i18n>{page.texts.register(T("Ver el modelo de accesos completo →", "See the full access model →"))}</a></p>
   </div>
@@ -347,6 +347,6 @@ TITLE = T(
     "Datum: a control plane for database servers",
 )
 DESCRIPTION = T(
-    "Datum administra un parque de servidores MySQL, MariaDB y PostgreSQL: bases, usuarios del motor, privilegios y versionado de esquema, con guardas por entorno, segundo aprobador y auditoría.",
-    "Datum manages a fleet of MySQL, MariaDB and PostgreSQL servers: databases, engine users, privileges and schema versioning, with per-environment guards, a second approver and an audit log.",
+    "Administra tus servidores MySQL, MariaDB y PostgreSQL desde un solo lugar: bases, usuarios, permisos y la estructura de muchas bases a la vez, con aprobaciones y un registro completo.",
+    "Manage your MySQL, MariaDB and PostgreSQL servers from one place: databases, users, permissions and the structure of many databases at once, with approvals and a complete record.",
 )

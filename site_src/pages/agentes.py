@@ -1,9 +1,13 @@
 """Agentes e integraciones. Fuente: docs/features/mcp-para-colaboradores.md, mcp-definiciones.md,
 integration-api-tokens.md, docs/integration-api-contract.md y docs/api-reference.md §22, §24 y
-§25.21–25.22."""
+§25.21–25.22.
+
+Es una página de producto, no documentación: se cuenta el beneficio en lenguaje claro y se dejan
+fuera variables de entorno, códigos de error y nombres de herramientas (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
-from layout import Feature, Page, Shot, T, area, esc, icon, section_head
+from layout import Card, Feature, Page, Shot, T, area, cards, section_head
 
 AREA = area("agentes")
 
@@ -11,37 +15,33 @@ FEATURES = (
     Feature(
         "mcp",
         T(
-            "Un servidor MCP de solo lectura para tus agentes",
-            "A read-only MCP server for your agents",
+            "Tu asistente de IA entiende tus bases, sin poder romperlas",
+            "Your AI assistant understands your databases, without being able to break them",
         ),
         T(
-            "Datum expone un servidor MCP para que un asistente de IA entienda tus bases sin adivinar: estructura, blueprints, diferencias entre esquemas y, si lo habilitas, muestras de datos. Viene apagado, solo ofrece herramientas de lectura y cada token ve únicamente las herramientas que puede llamar.",
-            "Datum exposes an MCP server so an AI assistant can understand your databases without guessing: structure, blueprints, schema differences and, if you enable it, data samples. It ships switched off, only offers read tools, and each token only sees the tools it is allowed to call.",
+            "Datum habla MCP, el protocolo con el que asistentes como Claude se conectan a herramientas externas. Así un agente puede consultar la estructura de tus bases, sus versiones y sus diferencias en lugar de adivinarlas, siempre en modo de solo lectura.",
+            "Datum speaks MCP, the protocol assistants such as Claude use to connect to external tools. That way an agent can look up your databases' structure, versions and differences instead of guessing them, always in read-only mode.",
         ),
         (
             T(
-                "<code>draft_query</code> clasifica un SQL sin abrir ninguna conexión.",
-                "<code>draft_query</code> classifies an SQL statement without opening any connection.",
+                "Viene apagado: lo activas solo si lo necesitas.",
+                "It ships switched off: you turn it on only if you need it.",
             ),
             T(
-                "<code>run_select</code> ejecuta un SQL reescrito por el gateway, en una transacción de solo lectura y con una cuenta que solo tiene <code>SELECT</code>.",
-                "<code>run_select</code> runs SQL rewritten by the gateway, in a read-only transaction and with an account that only has <code>SELECT</code>.",
+                "Un agente puede redactar una consulta y que Datum le diga si es segura, sin ejecutarla.",
+                "An agent can draft a query and have Datum tell it whether it is safe, without running it.",
             ),
             T(
-                "Los topes cortan con error; nunca truncan en silencio.",
-                "Limits cut off with an error; they never truncate silently.",
+                "Si se lo permites, también puede ver muestras de datos, con límites estrictos de tamaño.",
+                "If you allow it, it can also see data samples, with strict size limits.",
             ),
         ),
-        (
-            ("MCP_ENABLED", T("interruptor general", "main switch")),
-            ("120/min", T("llamadas por token", "calls per token")),
-            ("500", T("filas como techo", "rows at most")),
-        ),
+        (),
         Shot(
             "database-summary.webp",
             T(
-                "Ficha de una base con su estado de apertura a agentes",
-                "A database page with its agent opt-in status",
+                "Ficha de una base abierta a los agentes de IA",
+                "A database page opened to AI agents",
             ),
             "/servers/1/databases/tienda_mx",
         ),
@@ -53,28 +53,28 @@ FEATURES = (
             "Closed by default, opened database by database",
         ),
         T(
-            "Una base solo existe para un agente si su entorno y la propia base se abrieron de forma explícita. El MCP nunca usa la credencial pseudo-root: usa una credencial de solo lectura verificada con una sonda que intenta escribir y confirma que el motor lo rechaza.",
-            "A database only exists for an agent if its environment and the database itself were explicitly opened. MCP never uses the pseudo-root credential: it uses a read-only credential verified with a probe that tries to write and confirms the engine refuses.",
+            "Un agente no ve nada hasta que tú decides qué puede ver. Tienes que abrir el entorno y la base de forma explícita, y en cualquier momento puedes bloquear una base al instante. El agente nunca usa la credencial de administración: usa una de solo lectura comprobada.",
+            "An agent sees nothing until you decide what it can see. You have to open the environment and the database explicitly, and you can block a database instantly at any time. The agent never uses the administration credential: it uses a verified read-only one.",
         ),
         (
             T(
-                "Cinco condiciones: proyecto del token, blueprint en un solo proyecto, entorno, entorno abierto a agentes y base abierta sin veto.",
-                "Five conditions: the token's project, a blueprint in a single project, an environment, an environment open to agents, and an open database without a veto.",
+                "Abrir una base a los agentes es decisión de la función de seguridad y queda registrado.",
+                "Opening a database to agents is the security function's decision and is recorded.",
             ),
             T(
-                "<code>blocked</code> es el veto de emergencia y no tiene override.",
-                "<code>blocked</code> is the emergency veto and has no override.",
+                "El bloqueo de emergencia no tiene excepciones.",
+                "The emergency block has no exceptions.",
             ),
             T(
-                "Leer filas exige además un opt-in de datos por base, con segundo aprobador.",
-                "Reading rows additionally requires a per-database data opt-in, with a second approver.",
+                "Ver datos reales exige además la aprobación de una segunda persona.",
+                "Seeing real data also requires a second person's approval.",
             ),
         ),
-        ((T("30 días", "30 days"), T("vigencia de la verificación", "verification validity")),),
+        (),
         Shot(
             "environments.webp",
             T(
-                "Entornos con su política de acceso de agentes",
+                "Entornos con su política de acceso para agentes",
                 "Environments with their agent access policy",
             ),
             "/admin?tab=environments",
@@ -83,34 +83,33 @@ FEATURES = (
     Feature(
         "tokens",
         T(
-            "Tokens que nunca pueden más que quien los emitió",
-            "Tokens that can never do more than their issuer",
+            "Llaves que nunca pueden más que quien las creó",
+            "Keys that can never do more than whoever created them",
         ),
         T(
-            "Un token de agente pertenece a un proyecto, vence y se muestra una sola vez. Sus capacidades efectivas son la intersección de sus scopes, el techo para agentes y las capacidades actuales de quien lo emitió, recalculadas en cada llamada.",
-            "An agent token belongs to a project, expires and is shown only once. Its effective capabilities are the intersection of its scopes, the agent ceiling and its issuer's current capabilities, recomputed on every call.",
+            "Cada agente se conecta con un token que pertenece a un proyecto, tiene fecha de vencimiento y solo se muestra una vez. Un token nunca puede hacer más que la persona que lo emitió, y si esa persona pierde un permiso o se va, el token lo pierde también.",
+            "Each agent connects with a token that belongs to a project, has an expiry date and is shown only once. A token can never do more than the person who issued it, and if that person loses a permission or leaves, the token loses it too.",
         ),
         (
-            T("Se guarda solo el HMAC del secreto.", "Only the secret's HMAC is stored."),
             T(
-                "Si quien lo emitió se desactiva, sus tokens se rechazan.",
-                "If the issuer is deactivated, their tokens are rejected.",
+                "Eliges con precisión qué puede consultar cada token.",
+                "You choose precisely what each token can look up.",
             ),
             T(
-                "Los scopes de datos son solo de owner y piden step-up al emitir.",
-                "Data scopes are owner-only and require step-up when issuing.",
+                "Puedes ajustar sus permisos sin volver a emitirlo.",
+                "You can adjust its permissions without reissuing it.",
             ),
             T(
-                "Los scopes se editan sin reemitir; revocar no se deshace.",
-                "Scopes are edited without reissuing; revocation cannot be undone.",
+                "Revocar un token es inmediato y definitivo.",
+                "Revoking a token is immediate and final.",
             ),
         ),
-        ((T("90 días", "90 days"), T("vigencia máxima", "maximum lifetime")),),
+        ((T("90 días", "90 days"), T("de vigencia como máximo", "maximum lifetime")),),
         Shot(
             "token-create.webp",
             T(
-                "Diálogo para emitir un token de agente con sus scopes",
-                "Dialog to issue an agent token with its scopes",
+                "Emisión de un token de agente eligiendo sus permisos",
+                "Issuing an agent token by choosing its permissions",
             ),
             "/api-tokens",
         ),
@@ -126,64 +125,54 @@ FEATURES = (
         ),
     ),
     Feature(
-        "kill-switches",
-        T("Un interruptor por superficie sensible", "One switch per sensitive surface"),
+        "controles",
         T(
-            "Cada superficie que podría divulgar algo tiene su propio interruptor, apagado por defecto, y cambiarlo exige reiniciar el gateway. Así una decisión de riesgo nunca queda a un clic de distancia.",
-            "Every surface that could disclose something has its own switch, off by default, and changing it requires restarting the gateway. That way a risk decision is never one click away.",
+            "Lo más sensible se enciende por separado",
+            "The most sensitive parts are switched on separately",
+        ),
+        T(
+            "Ver filas, ejecutar consultas, leer el código de vistas y procedimientos o leer el SQL de las versiones son capacidades independientes, todas apagadas de fábrica. Encenderlas es una decisión de quien opera el servidor, no un clic en la interfaz.",
+            "Seeing rows, running queries, reading the code of views and procedures, or reading version SQL are independent capabilities, all off out of the box. Turning them on is a decision for whoever runs the server, not a click in the interface.",
         ),
         (
             T(
-                "<code>MCP_DATA_READ_ENABLED</code> y <code>MCP_DATA_QUERY_ENABLED</code>, independientes entre sí.",
-                "<code>MCP_DATA_READ_ENABLED</code> and <code>MCP_DATA_QUERY_ENABLED</code>, independent of each other.",
+                "Puedes permitir ver muestras de datos sin permitir consultas libres.",
+                "You can allow seeing data samples without allowing free-form queries.",
             ),
             T(
-                "<code>MCP_SCHEMA_DEFINITIONS_ENABLED</code> para el código de vistas, triggers y rutinas.",
-                "<code>MCP_SCHEMA_DEFINITIONS_ENABLED</code> for the code of views, triggers and routines.",
-            ),
-            T(
-                "<code>MCP_BLUEPRINT_SQL_ENABLED</code> para el SQL de las migraciones.",
-                "<code>MCP_BLUEPRINT_SQL_ENABLED</code> for migration SQL.",
+                "Las consultas de un agente se reescriben y corren en modo de solo lectura.",
+                "An agent's queries are rewritten and run in read-only mode.",
             ),
         ),
         (),
     ),
     Feature(
         "integracion",
+        T("Automatiza desde tus propias aplicaciones", "Automate from your own applications"),
         T(
-            "API de integración para automatizar desde tus proyectos",
-            "An integration API to automate from your projects",
-        ),
-        T(
-            "Tu proyecto web puede automatizar un conjunto cerrado de operaciones: crear bases vacías y usuarios del motor, asignar perfiles y blueprints y aplicar migraciones. Usa una tercera credencial, distinta de la sesión y del token de agente, con lista de servidores permitidos obligatoria.",
-            "Your web project can automate a closed set of operations: create empty databases and engine users, assign profiles and blueprints and apply migrations. It uses a third credential, separate from the session and the agent token, with a mandatory allowlist of servers.",
+            "Si tu plataforma da de alta clientes, puede pedirle a Datum que cree su base y su usuario y que le aplique el esquema correcto, sin intervención manual. Usa su propia credencial, limitada a los servidores que tú elijas.",
+            "If your platform onboards customers, it can ask Datum to create their database and user and apply the right schema, with no manual intervention. It uses its own credential, limited to the servers you choose.",
         ),
         (
             T(
-                "Tres niveles de scopes: lectura, escritura y destructivo, cada uno con su vigencia máxima.",
-                "Three scope levels: read, write and destructive, each with its maximum lifetime.",
+                "Un conjunto cerrado de operaciones: nada de borrar ni de leer datos.",
+                "A closed set of operations: no deleting and no reading data.",
             ),
             T(
-                "No hay borrados, revelado de contraseñas ni acceso a datos.",
-                "There are no deletions, password reveals or data access.",
+                "Tres niveles de permiso: cuanto más poderoso, menos tiempo dura la llave.",
+                "Three permission levels: the more powerful, the shorter the key lasts.",
             ),
             T(
-                "Queda en la auditoría como <code>actor_type=integration</code>.",
-                "It shows up in the audit log as <code>actor_type=integration</code>.",
+                "Todo lo que hace queda en la auditoría como una integración.",
+                "Everything it does is recorded in the audit log as an integration.",
             ),
         ),
-        (
-            (
-                T("90 / 30 / 7 días", "90 / 30 / 7 days"),
-                T("lectura / escritura / destructivo", "read / write / destructive"),
-            ),
-            ("120/min", T("peticiones", "requests")),
-        ),
+        (),
         Shot(
             "integration-tokens.webp",
             T(
-                "Tokens de integración con sus servidores permitidos y vencimiento",
-                "Integration tokens with their allowed servers and expiry",
+                "Tokens de integración con sus servidores permitidos",
+                "Integration tokens with their allowed servers",
             ),
             "/integration-tokens",
         ),
@@ -191,89 +180,82 @@ FEATURES = (
 )
 
 TOC = {
-    "mcp": T("MCP", "MCP"),
-    "opt-in": T("Opt-in", "Opt-in"),
+    "mcp": T("Asistentes de IA", "AI assistants"),
+    "opt-in": T("Qué pueden ver", "What they can see"),
     "tokens": T("Tokens", "Tokens"),
-    "kill-switches": T("Interruptores", "Switches"),
-    "integracion": T("Integración", "Integration"),
+    "controles": T("Controles", "Controls"),
+    "integracion": T("Integraciones", "Integrations"),
 }
 
-# Herramientas MCP agrupadas por el scope que las habilita (mcp-para-colaboradores.md B.1).
-TOOL_GROUPS: tuple[tuple[str, T, str, tuple[str, ...]], ...] = (
-    (
+# Lo que un agente puede pedirle a Datum, agrupado por el permiso que lo habilita
+# (mcp-para-colaboradores.md B.1). Se describe en palabras, no por nombre de herramienta.
+AGENT_CAPABILITIES = (
+    Card(
         "database",
-        T("Inventario", "Inventory"),
-        "blueprints.read",
-        ("list_databases", "list_environments", "list_exports", "list_clones", "list_catalogs"),
-    ),
-    (
-        "branch",
-        T("Blueprints", "Blueprints"),
-        "blueprints.read",
-        ("list_blueprints", "list_blueprint_migrations", "get_blueprint_migration"),
-    ),
-    (
-        "layers",
-        T("Estructura", "Structure"),
-        "databases.read",
-        (
-            "list_objects",
-            "check_freshness",
-            "get_schema",
-            "search_schema",
-            "diff_schemas",
-            "get_table_stats",
-            "draft_query",
+        T("Conocer el inventario", "Know the inventory"),
+        T(
+            "Qué bases, entornos, exportaciones y clones existen dentro de su proyecto.",
+            "Which databases, environments, exports and clones exist within its project.",
         ),
     ),
-    (
+    Card(
+        "branch",
+        T("Leer los blueprints", "Read the blueprints"),
+        T(
+            "Las plantillas, sus versiones y, si lo permites, el SQL de cada una.",
+            "The templates, their versions and, if you allow it, each one's SQL.",
+        ),
+        teal=True,
+    ),
+    Card(
+        "layers",
+        T("Entender la estructura", "Understand the structure"),
+        T(
+            "Tablas, columnas y relaciones; buscar en el esquema y comparar dos bases.",
+            "Tables, columns and relations; search the schema and compare two databases.",
+        ),
+    ),
+    Card(
         "eye-off",
-        T("Datos, con opt-in", "Data, with opt-in"),
-        "data.*",
-        ("sample_rows", "distinct_values", "count_rows", "run_select", "get_definition"),
+        T("Mirar los datos, con permiso", "Look at the data, with permission"),
+        T(
+            "Muestras, conteos y consultas de solo lectura, solo en bases aprobadas.",
+            "Samples, counts and read-only queries, only on approved databases.",
+        ),
+        teal=True,
     ),
 )
 
 
-def tool_catalog(page: Page) -> str:
-    groups = "".join(
-        f'<article class="card reveal"><span class="card-icon">{icon(icon_name)}</span>'
-        f"{page.tag('h3', title)}<p><code>{esc(scope)}</code></p>"
-        f'<ul class="tags" style="margin-top:1rem">{"".join(f"<li>{esc(tool)}</li>" for tool in tools)}</ul></article>'
-        for icon_name, title, scope, tools in TOOL_GROUPS
-    )
-    return f'<div class="cards cards-4">{groups}</div>'
-
-
 def render(page: Page) -> str:
     appendix = (
-        '<section class="section-alt" id="herramientas"><div class="container">'
+        '<section class="section-alt" id="capacidades"><div class="container">'
         + section_head(
             page,
-            T("Catálogo MCP", "MCP catalog"),
+            T("Qué puede hacer un agente", "What an agent can do"),
             T(
-                "Las herramientas, agrupadas por el scope que las habilita",
-                "The tools, grouped by the scope that enables them",
+                "Cuatro niveles, y cada token ve solo lo que le diste",
+                "Four levels, and each token only sees what you gave it",
             ),
             T(
-                "Un token solo ve en <code>tools/list</code> las herramientas que puede llamar; pedir otra responde <code>mcp.scope_denied</code> y queda auditado.",
-                "A token only sees in <code>tools/list</code> the tools it can call; asking for another answers <code>mcp.scope_denied</code> and is audited.",
+                "Un agente ni siquiera conoce las herramientas que no tiene permitidas; si intenta usarlas, el intento queda registrado.",
+                "An agent does not even know about the tools it is not allowed to use; if it tries, the attempt is recorded.",
             ),
         )
-        + tool_catalog(page)
+        + cards(page, AGENT_CAPABILITIES, columns=4)
         + "</div></section>"
     )
     detail = DetailPage(
         AREA,
         T(
-            "Datum expone un servidor MCP de solo lectura para agentes de IA y una API REST cerrada para automatizar desde tus proyectos. Cada una tiene su propia credencial, sus propios scopes y su propio interruptor de apagado.",
-            "Datum exposes a read-only MCP server for AI agents and a closed REST API to automate from your projects. Each has its own credential, its own scopes and its own off switch.",
+            "Conecta asistentes de IA y tus propias aplicaciones a Datum de forma segura. Cada uno entra con su propia llave, ve solo lo que autorizaste y nunca puede más que la persona que le dio acceso.",
+            "Connect AI assistants and your own applications to Datum safely. Each one comes in with its own key, sees only what you authorized and can never do more than the person who gave it access.",
         ),
         Shot(
             "token-create.webp",
             T(
-                "Emisión de un token de agente con sus scopes",
-                "Issuing an agent token with its scopes",
+                "Emisión de un token de agente con sus permisos",
+                "Issuing an agent token with its permissions",
             ),
             "/api-tokens",
         ),
@@ -285,6 +267,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Agentes e integraciones · Datum", "Agents and integrations · Datum")
 DESCRIPTION = T(
-    "Servidor MCP de solo lectura para asistentes de IA y API de integración, con tokens acotados, opt-in por base, interruptores y veto de emergencia.",
-    "A read-only MCP server for AI assistants and an integration API, with scoped tokens, per-database opt-in, switches and an emergency veto.",
+    "Conecta asistentes de IA por MCP y tus aplicaciones por API, con llaves limitadas, acceso cerrado por defecto y bloqueo de emergencia.",
+    "Connect AI assistants through MCP and your applications through an API, with limited keys, closed-by-default access and an emergency block.",
 )

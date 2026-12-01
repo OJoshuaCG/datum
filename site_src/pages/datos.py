@@ -1,6 +1,9 @@
 """Movimiento de datos. Fuente: docs/features/database-clone.md, database-export.md,
-collation-conversion.md, sql-query-console.md, docs/api-reference.md (operaciones en curso) y
-app/core/environments.py para los valores por defecto."""
+collation-conversion.md, sql-query-console.md y docs/api-reference.md (operaciones en curso).
+
+Es una página de producto, no documentación: se cuenta el beneficio en lenguaje claro y se dejan
+fuera variables de entorno, códigos de error y nombres de parámetros (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
 from layout import Card, Feature, Page, Shot, T, area, cards, section_head
@@ -11,41 +14,33 @@ FEATURES = (
     Feature(
         "clonado",
         T(
-            "Clona entre servidores, incluso entre motores",
-            "Clone across servers, even across engines",
+            "Copia una base a otro servidor, incluso a otro motor",
+            "Copy a database to another server, even another engine",
         ),
         T(
-            "Copias la estructura, y si quieres también los datos, de una base a otra en el mismo servidor o en otro, con el mismo motor o con uno distinto. El destino no necesita estar adoptado ni existir todavía, y nada se ejecuta hasta que confirmas el plan que viste.",
-            "You copy the structure, and the data if you want, from one database to another on the same server or a different one, on the same engine or another. The target does not need to be adopted or even exist yet, and nothing runs until you confirm the plan you saw.",
+            "¿Necesitas una copia de producción para pruebas o mover una base de servidor? Eliges el origen y el destino, decides si copias solo la estructura o también los datos, y Datum te muestra el plan completo antes de ejecutar nada. El destino ni siquiera necesita existir todavía.",
+            "Need a copy of production for testing, or to move a database to another server? You pick the source and target, decide whether to copy only the structure or the data too, and Datum shows you the full plan before running anything. The target does not even need to exist yet.",
         ),
         (
             T(
-                "Plan, selección de objetos con su cierre de dependencias, vista previa y ejecución en segundo plano.",
-                "Plan, object selection with its dependency closure, preview and background execution.",
+                "Eliges tablas sueltas y Datum agrega solo lo que dependen de ellas.",
+                "You pick individual tables and Datum adds only what they depend on.",
             ),
             T(
-                "La confirmación ata el nombre del destino a un token del plan y a una huella del origen.",
-                "Confirmation binds the target name to a plan token and a source fingerprint.",
+                "Entre MySQL y PostgreSQL copia lo que es compatible y te avisa de lo que no.",
+                "Between MySQL and PostgreSQL it copies what is compatible and warns you about what is not.",
             ),
             T(
-                "Entre motores distintos copia tablas y vistas cuando puede; lo no portable se omite y se reporta.",
-                "Across different engines it copies tables and views when it can; what is not portable is skipped and reported.",
-            ),
-            T(
-                "Copia bulk nativa: <code>COPY FROM STDIN</code> en PostgreSQL y <code>LOAD DATA LOCAL INFILE</code> en MySQL.",
-                "Native bulk copy: <code>COPY FROM STDIN</code> on PostgreSQL and <code>LOAD DATA LOCAL INFILE</code> on MySQL.",
+                "Usa el mecanismo de carga masiva de cada motor, mucho más rápido que fila por fila.",
+                "It uses each engine's bulk-loading mechanism, much faster than row by row.",
             ),
         ),
-        (
-            ("24 h", T("vida del plan", "plan lifetime")),
-            ("1,000", T("filas por lote", "rows per batch")),
-            ("1 h", T("timeout de copia masiva", "bulk copy timeout")),
-        ),
+        (),
         Shot(
             "clone-wizard-objects.webp",
             T(
-                "Asistente de clonado con la selección de objetos y sus dependencias",
-                "Clone wizard with object selection and its dependencies",
+                "Asistente de clonado con la selección de tablas y sus dependencias",
+                "Clone wizard with table selection and its dependencies",
             ),
             "/database-clones/nuevo",
         ),
@@ -53,8 +48,8 @@ FEATURES = (
             Shot(
                 "database-clone.webp",
                 T(
-                    "Clon completado con la tabla de pasos ejecutados",
-                    "A completed clone with the table of executed steps",
+                    "Clon completado con cada paso ejecutado",
+                    "A completed clone with every executed step",
                 ),
                 "/database-clones/1",
             ),
@@ -63,33 +58,29 @@ FEATURES = (
     Feature(
         "consistencia",
         T(
-            "Una sola foto del origen, y lotes de bases",
-            "One snapshot of the source, and batches of databases",
+            "Copias fieles, y muchas bases de una vez",
+            "Faithful copies, and many databases at once",
         ),
         T(
-            "Todas las tablas se leen de una sola foto del origen, como <code>mysqldump --single-transaction</code>, para que un padre y su hijo insertados durante el clon no dejen filas huérfanas. Un lote clona N bases entre dos servidores con una sola confirmación.",
-            "Every table is read from a single snapshot of the source, like <code>mysqldump --single-transaction</code>, so a parent and child inserted during the clone do not leave orphan rows. A batch clones N databases between two servers with a single confirmation.",
+            "Todas las tablas se leen del mismo instante del origen, así que la copia queda coherente aunque la base siga recibiendo cambios mientras tanto. Y si necesitas copiar varias bases entre dos servidores, un lote lo hace con una sola confirmación.",
+            "Every table is read from the same moment of the source, so the copy stays consistent even if the database keeps receiving changes meanwhile. And if you need to copy several databases between two servers, a batch does it with a single confirmation.",
         ),
         (
             T(
-                "El lote nunca borra el destino y procesa las bases de a una.",
-                "A batch never wipes the target and processes databases one at a time.",
+                "Un lote nunca borra lo que ya hay en el destino.",
+                "A batch never wipes what is already on the target.",
             ),
             T(
-                "Se confirma escribiendo el nombre del servidor destino.",
-                "It is confirmed by typing the target server's name.",
-            ),
-            T(
-                "Tras un reinicio separa las filas reintentables de las que necesitan intervención.",
-                "After a restart it separates retryable rows from those needing intervention.",
+                "Si algo se interrumpe, te separa lo que se puede reintentar de lo que necesita revisión.",
+                "If something is interrupted, it separates what can be retried from what needs review.",
             ),
         ),
         (("25", T("bases por lote", "databases per batch")),),
         Shot(
             "clone-batch.webp",
             T(
-                "Lote de clonado con varias bases origen y destino",
-                "A clone batch with several source and target databases",
+                "Lote de clonado de varias bases entre dos servidores",
+                "A clone batch of several databases between two servers",
             ),
             "/database-clones/lotes/1",
         ),
@@ -97,43 +88,45 @@ FEATURES = (
     Feature(
         "exportacion",
         T(
-            "Exporta en cuatro formatos, con manifiesto y checksum",
-            "Export in four formats, with a manifest and checksum",
+            "Exporta una base en el formato que necesites",
+            "Export a database in the format you need",
         ),
         T(
-            "Exportas estructura, datos o ambos a un artefacto descargable, con solo lecturas sobre el origen. El artefacto vive poco, se descarga una vez y su manifiesto te dice checksum, tamaño y si está completo sin abrirlo.",
-            "You export structure, data or both to a downloadable artifact, with only reads on the source. The artifact is short-lived, downloaded once, and its manifest tells you checksum, size and completeness without opening it.",
+            "Saca la estructura, los datos o ambos en SQL, CSV, JSON o NDJSON, sin modificar el origen. El archivo resultante incluye una verificación de integridad, vive poco tiempo y se descarga una sola vez.",
+            "Get the structure, the data or both in SQL, CSV, JSON or NDJSON, without modifying the source. The resulting file includes an integrity check, is short-lived and is downloaded only once.",
         ),
         (
             T(
-                "<code>sql</code> (el único ejecutable), <code>csv</code> en zip, <code>json</code> y <code>ndjson</code>.",
-                "<code>sql</code> (the only executable one), <code>csv</code> in a zip, <code>json</code> and <code>ndjson</code>.",
+                "Eliges qué tablas exportar y de cuáles incluir filas.",
+                "You choose which tables to export and which ones include rows.",
             ),
             T(
-                "Lectura consistente en REPEATABLE READ de solo lectura.",
-                "Consistent read in read-only REPEATABLE READ.",
+                "Antes de descargar puedes ver tamaño, contenido y si el archivo está completo.",
+                "Before downloading you can see the size, contents and whether the file is complete.",
             ),
             T(
-                "Descargar es exclusivo de owner, pide step-up y la intención se audita antes de entregar.",
-                "Downloading is owner-only, requires step-up and the intent is audited before delivery.",
+                "Descargar datos requiere el rol más alto y confirmar tu contraseña.",
+                "Downloading data requires the highest role and confirming your password.",
             ),
         ),
         (
-            ("30 min", T("vida del artefacto", "artifact lifetime")),
-            ("5 GiB", T("tamaño máximo", "maximum size")),
-            ("2", T("exportaciones simultáneas", "concurrent exports")),
+            (
+                T("4 formatos", "4 formats"),
+                T("SQL, CSV, JSON y NDJSON", "SQL, CSV, JSON and NDJSON"),
+            ),
+            ("5 GB", T("por exportación", "per export")),
         ),
         Shot(
             "export-options.webp",
             T(
-                "Asistente de exportación con la selección de qué exportar",
+                "Asistente de exportación eligiendo qué exportar",
                 "Export wizard choosing what to export",
             ),
             "/database-exports",
         ),
         callout=T(
-            "Riesgo declarado: la exportación no enmascara datos. El control compensatorio es la auditoría, y el módulo completo se apaga con <code>EXPORT_ENABLED=False</code>.",
-            "Declared risk: export does not mask data. The compensating control is the audit log, and the whole module is switched off with <code>EXPORT_ENABLED=False</code>.",
+            "Los datos exportados salen tal cual, sin enmascarar. Por eso cada descarga queda registrada y el módulo completo se puede desactivar si tu política lo pide.",
+            "Exported data leaves as is, without masking. That is why every download is recorded and the whole module can be switched off if your policy requires it.",
         ),
         extra_shots=(
             Shot(
@@ -149,28 +142,28 @@ FEATURES = (
     Feature(
         "collation",
         T(
-            "Convierte charset y collation sin dejar objetos atrás",
-            "Convert charset and collation without leaving objects behind",
+            "Cambia la codificación de una base sin dejar nada atrás",
+            "Change a database's encoding without leaving anything behind",
         ),
         T(
-            "Cambia el charset o la collation de una base y recrea los objetos que se quedaron con la anterior. En MySQL y MariaDB convierte base, tablas, rutinas, triggers, eventos y vistas; en PostgreSQL ajusta columna por columna, porque el encoding de una base no cambia después de crearla.",
-            "Change a database's charset or collation and recreate the objects left with the old one. On MySQL and MariaDB it converts the database, tables, routines, triggers, events and views; on PostgreSQL it adjusts column by column, because a database's encoding cannot change after creation.",
+            "Migrar una base vieja a utf8mb4 suele dejar tablas, vistas o procedimientos con la codificación anterior. Datum hace el inventario de lo que no coincide, te muestra el plan y convierte todo, incluidos los objetos que normalmente se olvidan.",
+            "Migrating an old database to utf8mb4 usually leaves tables, views or procedures with the previous encoding. Datum takes inventory of what does not match, shows you the plan and converts everything, including the objects that usually get forgotten.",
         ),
         (
             T(
-                "Inventario de lo que no coincide, vista previa del plan y monitor de la ejecución.",
-                "An inventory of what does not match, a plan preview and an execution monitor.",
+                "Ves tabla por tabla cuántas columnas no coinciden.",
+                "You see, table by table, how many columns do not match.",
             ),
             T(
-                "Lote por blueprint con confirmación reforzada para las bases protegidas.",
-                "A per-blueprint batch with reinforced confirmation for protected databases.",
+                "Puedes convertir todas las bases de un blueprint en un solo lote.",
+                "You can convert every database of a blueprint in a single batch.",
             ),
             T(
-                "Solo acepta pares charset/collation habilitados en el catálogo global.",
-                "It only accepts charset/collation pairs enabled in the global catalog.",
+                "Solo admite combinaciones aprobadas en el catálogo global.",
+                "It only accepts combinations approved in the global catalog.",
             ),
         ),
-        (("24 h", T("vida del plan", "plan lifetime")),),
+        (),
         Shot(
             "collation-preview.webp",
             T("Vista previa de una conversión de collation", "Preview of a collation conversion"),
@@ -180,8 +173,8 @@ FEATURES = (
             Shot(
                 "collation-conversion.webp",
                 T(
-                    "Inventario de tablas y columnas con collation distinta",
-                    "Inventory of tables and columns with a different collation",
+                    "Inventario de tablas y columnas con otra codificación",
+                    "Inventory of tables and columns with another encoding",
                 ),
                 "/collation-conversions",
             ),
@@ -189,36 +182,34 @@ FEATURES = (
     ),
     Feature(
         "consola",
-        T("Consola SQL que prueba permisos reales", "An SQL console that tests real permissions"),
         T(
-            "Ejecutas SQL como el usuario del motor que elijas, para comprobar qué puede hacer de verdad. Las lecturas corren dentro de una transacción de solo lectura, así que es el motor el que impide que escriban; las escrituras y el DDL piden confirmación, y hay sentencias bloqueadas aunque confirmes.",
-            "You run SQL as the engine user you choose, to check what it can really do. Reads run inside a read-only transaction, so the engine itself prevents writes; writes and DDL ask for confirmation, and some statements stay blocked even if you confirm.",
+            "Una consola SQL para comprobar que los permisos funcionan",
+            "An SQL console to check that permissions work",
+        ),
+        T(
+            "Ejecuta consultas como el usuario de base de datos que elijas y comprueba en la práctica qué puede hacer. Las consultas de lectura no pueden modificar nada aunque se intente; las que escriben te muestran cuántas filas afectarán y piden confirmación.",
+            "Run queries as the database user you choose and check in practice what it can do. Read queries cannot modify anything even if they try; write queries show you how many rows they will affect and ask for confirmation.",
         ),
         (
             T(
-                "Identidad: admin, credencial guardada, contraseña al vuelo o <code>SET ROLE</code> en PostgreSQL.",
-                "Identity: admin, stored credential, password on the fly or <code>SET ROLE</code> on PostgreSQL.",
+                "Siempre ves como quién vas a ejecutar antes de hacerlo.",
+                "You always see who you will run as before doing it.",
             ),
             T(
-                "Clasifica con el árbol de sqlglot, no con palabras clave, y ante la duda bloquea.",
-                "It classifies with sqlglot's syntax tree, not keywords, and blocks when in doubt.",
+                "Las sentencias peligrosas se bloquean aunque se confirmen.",
+                "Dangerous statements are blocked even if confirmed.",
             ),
             T(
-                "El token de confirmación se ata al SQL, al usuario y a la base.",
-                "The confirmation token is bound to the SQL, the user and the database.",
+                "El historial guarda qué se ejecutó, nunca los datos que devolvió.",
+                "History keeps what was run, never the data it returned.",
             ),
-            T("El historial guarda metadatos, nunca filas.", "History keeps metadata, never rows."),
         ),
-        (
-            ("1,000", T("filas máximas", "maximum rows")),
-            ("30 s", T("timeout por defecto", "default timeout")),
-            ("256 KB", T("de SQL", "of SQL")),
-        ),
+        (),
         Shot(
             "sql-console.webp",
             T(
-                "Consola SQL con una consulta ejecutada y su tabla de resultados",
-                "SQL console with an executed query and its result table",
+                "Consola SQL con una consulta ejecutada y sus resultados",
+                "SQL console with an executed query and its results",
             ),
             "/sql-console",
             dark_image="sql-console-dark.webp",
@@ -227,8 +218,8 @@ FEATURES = (
             Shot(
                 "sql-console-write.webp",
                 T(
-                    "Sentencia de escritura esperando confirmación en la consola SQL",
-                    "A write statement awaiting confirmation in the SQL console",
+                    "Confirmación de una escritura con las filas que afectará",
+                    "Confirming a write with the rows it will affect",
                 ),
                 "/sql-console",
             ),
@@ -238,18 +229,17 @@ FEATURES = (
         "actividad",
         T("Los trabajos largos, siempre a la vista", "Long-running jobs, always in sight"),
         T(
-            "Una barra de actividad global muestra los trabajos en segundo plano que siguen vivos, en cualquier pantalla: aplicaciones masivas, clones, lotes, exportaciones y conversiones. Cada tipo aparece solo si tienes permiso para verlo.",
-            "A global activity bar shows background jobs still running, on any screen: bulk applies, clones, batches, exports and conversions. Each kind only shows up if you are allowed to see it.",
+            "Clonar o exportar una base grande puede tardar. Una barra de actividad te muestra lo que sigue en curso desde cualquier pantalla, para que no tengas que quedarte esperando en una sola.",
+            "Cloning or exporting a large database can take a while. An activity bar shows what is still running from any screen, so you do not have to wait on a single one.",
         ),
         (
             T(
-                "Un trabajo sin avance por más de 10 minutos se marca como estancado, sin cancelarlo.",
-                "A job with no progress for over 10 minutes is flagged as stalled, without cancelling it.",
+                "Avisa si un trabajo lleva demasiado tiempo sin avanzar.",
+                "It warns you if a job has gone too long without progress.",
             ),
-            T("Nunca expone tokens, SQL ni errores.", "It never exposes tokens, SQL or errors."),
             T(
-                "Consulta cada 5 s con actividad, cada 60 s sin ella, y se pausa con la pestaña oculta.",
-                "It polls every 5 s with activity, every 60 s without, and pauses when the tab is hidden.",
+                "Cada persona ve solo los trabajos que tiene permiso de ver.",
+                "Each person only sees the jobs they are allowed to see.",
             ),
         ),
         (),
@@ -268,7 +258,7 @@ TOC = {
     "clonado": T("Clonado", "Cloning"),
     "consistencia": T("Lotes", "Batches"),
     "exportacion": T("Exportación", "Export"),
-    "collation": T("Collation", "Collation"),
+    "collation": T("Codificación", "Encoding"),
     "consola": T("Consola SQL", "SQL console"),
     "actividad": T("Actividad", "Activity"),
 }
@@ -278,33 +268,33 @@ PATTERN = (
         "workflow",
         T("Planear", "Plan"),
         T(
-            "El servidor resuelve origen y destino y congela un plan con vida limitada.",
-            "The server resolves source and target and freezes a time-limited plan.",
+            "Datum revisa el origen y el destino y prepara un plan.",
+            "Datum checks the source and target and prepares a plan.",
         ),
     ),
     Card(
         "search",
         T("Previsualizar", "Preview"),
         T(
-            "Ves exactamente qué se va a ejecutar, en el dialecto del destino.",
-            "You see exactly what will run, in the target's dialect.",
+            "Ves exactamente qué se va a ejecutar antes de que pase.",
+            "You see exactly what will run before it happens.",
         ),
         teal=True,
     ),
     Card(
         "check-circle",
-        T("Confirmar dos veces", "Confirm twice"),
+        T("Confirmar", "Confirm"),
         T(
-            "Nombre del destino más un token atado a ese plan exacto.",
-            "The target name plus a token bound to that exact plan.",
+            "Escribes el nombre del destino; si el plan cambió, hay que verlo otra vez.",
+            "You type the target's name; if the plan changed, you have to review it again.",
         ),
     ),
     Card(
         "activity",
-        T("Ejecutar en segundo plano", "Run in the background"),
+        T("Ejecutar", "Run"),
         T(
-            "Con progreso, cancelación y estado final auditado.",
-            "With progress, cancellation and an audited final state.",
+            "Corre en segundo plano, con progreso visible y registro del resultado.",
+            "It runs in the background, with visible progress and a record of the outcome.",
         ),
         teal=True,
     ),
@@ -318,12 +308,12 @@ def render(page: Page) -> str:
             page,
             T("Un mismo patrón", "One pattern"),
             T(
-                "Todo lo que mueve datos sigue los mismos cuatro pasos",
-                "Everything that moves data follows the same four steps",
+                "Todo lo que mueve datos pasa por los mismos cuatro pasos",
+                "Everything that moves data goes through the same four steps",
             ),
             T(
-                "Clonar, exportar y convertir collations comparten el mismo flujo seguro: el servidor es la única fuente de verdad.",
-                "Cloning, exporting and converting collations share the same safe flow: the server is the only source of truth.",
+                "Clonar, exportar y convertir siguen el mismo flujo, así que tu equipo lo aprende una vez.",
+                "Cloning, exporting and converting follow the same flow, so your team learns it once.",
             ),
         )
         + cards(page, PATTERN, columns=4)
@@ -332,14 +322,14 @@ def render(page: Page) -> str:
     detail = DetailPage(
         AREA,
         T(
-            "Clonar, exportar y convertir collations siguen el mismo patrón: planear, previsualizar, confirmar dos veces y ejecutar en segundo plano. La consola SQL ejecuta las lecturas en una transacción de solo lectura y pide confirmación para cualquier escritura.",
-            "Cloning, exporting and converting collations follow the same pattern: plan, preview, confirm twice and run in the background. The SQL console runs reads in a read-only transaction and asks for confirmation before any write.",
+            "Clona, exporta y convierte bases con un flujo que nunca te sorprende: primero ves el plan, después confirmas y el trabajo corre en segundo plano. Y una consola SQL para comprobar que los permisos hacen lo que esperas.",
+            "Clone, export and convert databases with a flow that never surprises you: first you see the plan, then you confirm and the job runs in the background. Plus an SQL console to check that permissions do what you expect.",
         ),
         Shot(
             "database-clone.webp",
             T(
-                "Clon completado entre dos bases con los pasos ejecutados",
-                "A completed clone between two databases with the executed steps",
+                "Clon completado entre dos bases con sus pasos",
+                "A completed clone between two databases with its steps",
             ),
             "/database-clones/1",
         ),
@@ -351,6 +341,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Movimiento de datos · Datum", "Moving data · Datum")
 DESCRIPTION = T(
-    "Clonado entre servidores y motores, exportación verificable, conversión de collation y una consola SQL que prueba permisos reales.",
-    "Cloning across servers and engines, verifiable export, collation conversion and an SQL console that tests real permissions.",
+    "Clona bases entre servidores y motores, exporta en cuatro formatos, cambia la codificación sin dejar objetos atrás y comprueba permisos con una consola SQL.",
+    "Clone databases across servers and engines, export in four formats, change the encoding without leaving objects behind and check permissions with an SQL console.",
 )

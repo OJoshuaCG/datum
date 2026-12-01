@@ -1,6 +1,10 @@
 """Esquemas y versiones. Fuente: docs/features/model-migrations.md, projects.md,
 adoption-reconcile-snapshot.md, schema-comparison.md, release-channels.md, environments.md y
-docs/development/decisiones-e-incidentes.md."""
+docs/development/decisiones-e-incidentes.md.
+
+Es una página de producto, no documentación: se cuenta el beneficio en lenguaje claro y se dejan
+fuera variables de entorno, códigos de error y nombres de parámetros (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
 from layout import Feature, Page, Shot, T, area, section_head, timeline
@@ -11,25 +15,25 @@ FEATURES = (
     Feature(
         "blueprints",
         T(
-            "Blueprints: la plantilla que comparten muchas bases",
-            "Blueprints: the template many databases share",
+            "Una plantilla para todas las bases que se parecen",
+            "One template for every database that looks alike",
         ),
         T(
-            "Un blueprint es el esquema versionado de un tipo de base, que replican N bases gestionadas. Los proyectos agrupan blueprints de una misma iniciativa sin tocar ningún motor, y borrar uno nunca arrastra al otro.",
-            "A blueprint is the versioned schema of a kind of database, replicated by N managed databases. Projects group blueprints of the same initiative without touching any engine, and deleting one never drags the other along.",
+            "Si tienes muchas bases con la misma estructura, por ejemplo una por cliente o por país, un blueprint las representa a todas. Describes el esquema una vez y Datum se encarga de que cada base lo siga.",
+            "If you have many databases with the same structure, say one per customer or per country, a blueprint represents all of them. You describe the schema once and Datum makes sure each database follows it.",
         ),
         (
             T(
-                "Relación N:M entre proyectos y blueprints.",
-                "Many-to-many relation between projects and blueprints.",
+                "Los proyectos agrupan blueprints de una misma iniciativa.",
+                "Projects group the blueprints of the same initiative.",
             ),
             T(
-                "El slug nombra la tabla de versión dentro de cada base, así que se renombra con su propia vista previa.",
-                "The slug names the version table inside each database, so it is renamed with its own preview.",
+                "Organizar blueprints y proyectos nunca toca tus servidores.",
+                "Organizing blueprints and projects never touches your servers.",
             ),
             T(
-                "Crear o editar un blueprint no abre ninguna conexión a un motor.",
-                "Creating or editing a blueprint opens no engine connection.",
+                "Borrar un proyecto no arrastra a sus blueprints, ni al revés.",
+                "Deleting a project does not drag its blueprints along, nor the other way around.",
             ),
         ),
         (),
@@ -55,70 +59,70 @@ FEATURES = (
     Feature(
         "versiones",
         T(
-            "Escribe en estilo MySQL; Datum lo traduce a PostgreSQL",
-            "Write in MySQL style; Datum translates it to PostgreSQL",
+            "Escribe el cambio una vez; vale para MySQL y para PostgreSQL",
+            "Write the change once; it works for MySQL and PostgreSQL",
         ),
         T(
-            "Cada versión es un delta SQL. Datum lo traduce con sqlglot, te muestra el SQL exacto que correrá en cada motor y te sugiere el rollback para que lo revises. Si la traducción no alcanza, escribes un override por motor.",
-            "Each version is an SQL delta. Datum translates it with sqlglot, shows you the exact SQL that will run on each engine and suggests the rollback for you to review. If the translation falls short, you write a per-engine override.",
+            "Cada cambio de esquema es una versión numerada escrita en SQL. Datum la traduce automáticamente para cada motor, te muestra exactamente qué se va a ejecutar en cada uno y te propone cómo deshacerla para que solo tengas que revisarla.",
+            "Each schema change is a numbered version written in SQL. Datum translates it automatically for each engine, shows you exactly what will run on each one and proposes how to undo it so you only have to review it.",
         ),
         (
             T(
-                "Número autoasignado y orden numérico, no alfabético.",
-                "Auto-assigned number and numeric, not alphabetical, ordering.",
+                "Las versiones se numeran solas y se ordenan sin ambigüedad.",
+                "Versions are numbered automatically and ordered without ambiguity.",
             ),
             T(
-                "Un checksum SHA-256 cubre SQL y versión, y se revalida antes de aplicar.",
-                "A SHA-256 checksum covers SQL and version, and is revalidated before applying.",
+                "Una huella de cada versión detecta si alguien la alteró por fuera.",
+                "A fingerprint of each version detects if anyone altered it from outside.",
             ),
             T(
-                "Sin un <code>down_sql</code> confirmado, esa versión no se puede revertir.",
-                "Without a confirmed <code>down_sql</code>, that version cannot be rolled back.",
+                "Si un caso no se traduce bien, escribes la variante para ese motor.",
+                "If a case does not translate well, you write the variant for that engine.",
             ),
             T(
-                "Búsqueda literal dentro del SQL de todas las versiones, sin abrirlas una por una.",
-                "Literal search inside every version's SQL, without opening them one by one.",
+                "Puedes buscar un texto dentro de todas las versiones sin abrirlas una a una.",
+                "You can search for text across every version without opening them one by one.",
             ),
         ),
-        (
-            ("256 KB", T("por campo SQL", "per SQL field")),
-            ("4–10", T("dígitos de versión", "version digits")),
-        ),
+        (),
         Shot(
             "migration-new.webp",
-            T(
-                "Editor de una versión nueva con el SQL del delta",
-                "Editor for a new version with the delta's SQL",
-            ),
+            T("Editor de una versión nueva con su SQL", "Editor for a new version with its SQL"),
             "/database-models/1/migrations/new",
         ),
         extra_shots=(
             Shot(
                 "blueprint-versions.webp",
-                T("Lista de versiones de un blueprint", "A blueprint's list of versions"),
+                T(
+                    "Versiones de un blueprint con su estado",
+                    "A blueprint's versions with their status",
+                ),
                 "/database-models/1/migrations?tab=versions",
             ),
         ),
     ),
     Feature(
         "fuente-de-verdad",
-        T("La versión vive dentro de cada base", "The version lives inside each database"),
         T(
-            "La fuente de verdad no es una planilla ni la base del gateway: es Alembic embebido, que escribe la versión en una tabla propia dentro de cada base gestionada. El gateway guarda además un historial espejo para consultar N bases sin abrir N conexiones.",
-            "The source of truth is not a spreadsheet or the gateway's database: it is embedded Alembic, which writes the version to its own table inside each managed database. The gateway also keeps a mirror history to query N databases without opening N connections.",
+            "Siempre sabes en qué versión está cada base",
+            "You always know which version each database is on",
+        ),
+        T(
+            "La versión de cada base se guarda dentro de la propia base, no en una planilla que alguien olvida actualizar. Datum la lee de ahí y te muestra, base por base, cuáles están al día, cuáles atrasadas y cuáles necesitan atención.",
+            "Each database's version is stored inside the database itself, not in a spreadsheet someone forgets to update. Datum reads it from there and shows you, database by database, which are up to date, which are behind and which need attention.",
         ),
         (
             T(
-                "Aplicar, revertir y marcar toman un advisory lock por base.",
-                "Apply, roll back and stamp take an advisory lock per database.",
+                "Dos personas no pueden migrar la misma base al mismo tiempo.",
+                "Two people cannot migrate the same database at the same time.",
             ),
             T(
-                "«Contabilidad de versiones» compara, base por base, lo esperado con lo que hay en el motor.",
-                "“Version accounting” compares, database by database, what is expected with what the engine has.",
+                "Puedes comparar lo que Datum espera con lo que realmente hay en cada servidor.",
+                "You can compare what Datum expects with what is really on each server.",
             ),
             T(
-                "Si detecta contabilidad huérfana, deshabilita aplicar y revertir en vez de adivinar.",
-                "If it detects orphaned accounting, it disables apply and rollback instead of guessing.",
+                "Si algo no cuadra, Datum detiene la operación en lugar de adivinar.",
+                "If something does not add up, Datum stops the operation instead of guessing.",
             ),
         ),
         (),
@@ -134,38 +138,34 @@ FEATURES = (
     ),
     Feature(
         "aplicar",
-        T("Dry-run, aplicar, revertir y marcar", "Dry run, apply, roll back and stamp"),
         T(
-            "Antes de tocar nada ves qué versiones están pendientes y qué las bloquea. Aplicar recorre las versiones en orden hasta la última o hasta una concreta; revertir exige confirmar la versión actual; marcar registra una versión sin ejecutar SQL para bases que ya tienen ese esquema.",
-            "Before touching anything you see which versions are pending and what blocks them. Apply walks versions in order up to the latest or a specific one; rollback requires confirming the current version; stamp records a version without running SQL for databases that already have that schema.",
+            "Ensaya, aplica y, si hace falta, da marcha atrás",
+            "Rehearse, apply and, if needed, go back",
+        ),
+        T(
+            "Antes de tocar nada, un ensayo te muestra qué versiones faltan y si algo lo impide. Luego aplicas a una base, a todo un entorno o a todas las bases de un blueprint. Si necesitas volver atrás, revertir te pide confirmar en qué versión estás para no equivocarte de base.",
+            "Before touching anything, a rehearsal shows you which versions are missing and whether something prevents it. Then you apply to one database, to a whole environment or to every database of a blueprint. If you need to go back, rolling back asks you to confirm which version you are on so you do not pick the wrong database.",
         ),
         (
             T(
-                "Si la base no existe en el motor, se detiene antes de tocar nada.",
-                "If the database does not exist on the engine, it stops before touching anything.",
+                "Si una base falla, las demás siguen su camino.",
+                "If one database fails, the others carry on.",
             ),
             T(
-                "Revertir a una versión anterior falla si algún paso del camino no tiene rollback confirmado.",
-                "Rolling back to an earlier version fails if any step on the way has no confirmed rollback.",
+                "Los lotes grandes corren en segundo plano mientras sigues trabajando.",
+                "Large batches run in the background while you keep working.",
             ),
             T(
-                "<code>apply-all</code> lleva un blueprint a todas sus bases o a un entorno, y sigue si una falla.",
-                "<code>apply-all</code> takes a blueprint to all its databases or one environment, and continues if one fails.",
-            ),
-            T(
-                "Los lotes grandes corren en segundo plano, con un solo job activo por blueprint.",
-                "Large batches run in the background, with a single active job per blueprint.",
+                "Una base que ya tiene el esquema se puede marcar en su versión sin ejecutar nada.",
+                "A database that already has the schema can be marked at its version without running anything.",
             ),
         ),
-        (
-            ("1–100", T("bases por apply-all", "databases per apply-all")),
-            ("60 s", T("espera máxima del lock", "maximum lock wait")),
-        ),
+        (),
         Shot(
             "database-detail.webp",
             T(
-                "Pestaña de migraciones de una base con su versión actual y las pendientes",
-                "A database's migrations tab with its current version and pending ones",
+                "Migraciones de una base con su versión actual y las pendientes",
+                "A database's migrations with its current version and pending ones",
             ),
             "/servers/1/databases/tienda_co?tab=migrations",
         ),
@@ -173,71 +173,59 @@ FEATURES = (
     Feature(
         "cuarentena",
         T(
-            "Fallos a medias: checkpoint por sentencia y cuarentena",
-            "Half-applied failures: per-statement checkpoint and quarantine",
+            "Si algo falla a la mitad, no queda a la deriva",
+            "If something fails halfway, it is not left adrift",
         ),
         T(
-            "En MySQL y MariaDB cada DDL se confirma solo, así que una migración puede quedar a medias. Datum guarda un checkpoint por sentencia y el siguiente intento sigue desde donde quedó, nunca salta una sentencia. En PostgreSQL el DDL es transaccional y el motor revierte todo.",
-            "On MySQL and MariaDB each DDL commits on its own, so a migration can end up half-applied. Datum saves a checkpoint per statement and the next attempt resumes where it stopped, never skipping a statement. On PostgreSQL DDL is transactional and the engine rolls everything back.",
+            "En MySQL y MariaDB un cambio de estructura no se puede deshacer en bloque, así que una migración puede quedar a medias. Datum recuerda hasta qué paso llegó, intenta deshacerlo solo cuando es seguro y, si no puede, aparta la base para que nadie la toque hasta resolverlo.",
+            "In MySQL and MariaDB a structural change cannot be undone as a block, so a migration can end up half-applied. Datum remembers how far it got, tries to undo it only when that is safe and, if it cannot, sets the database aside so nobody touches it until it is resolved.",
         ),
         (
             T(
-                "<code>on_failure=auto</code> deshace lo aplicado solo si puede deshacerlo todo.",
-                "<code>on_failure=auto</code> undoes what was applied only if it can undo all of it.",
+                "El reintento sigue desde donde quedó, sin repetir ni saltarse pasos.",
+                "A retry resumes where it stopped, without repeating or skipping steps.",
             ),
             T(
-                "Si no puede, la base queda en cuarentena y el siguiente aplicar responde 409.",
-                "If it cannot, the database is quarantined and the next apply answers 409.",
+                "Una base en cuarentena no acepta más cambios hasta que alguien decida.",
+                "A quarantined database accepts no more changes until someone decides.",
             ),
             T(
-                "<code>force</code> reintenta la sentencia que falló; no la saltea nunca.",
-                "<code>force</code> retries the statement that failed; it never skips it.",
-            ),
-            T(
-                "Con un checkpoint pendiente, el SQL de esa versión no se puede editar.",
-                "With a pending checkpoint, that version's SQL cannot be edited.",
+                "En PostgreSQL el propio motor deshace todo ante un error.",
+                "In PostgreSQL the engine itself undoes everything on an error.",
             ),
         ),
         (),
-        callout=T(
-            "Una sentencia realmente rota vuelve a fallar igual: <code>force</code> reintenta, no corrige. Para decidir qué hacer está el panel de recuperación.",
-            "A truly broken statement fails the same way again: <code>force</code> retries, it does not fix. The recovery panel is there to decide what to do.",
-        ),
     ),
     Feature(
         "recuperacion",
         T(
-            "Un panel que explica qué pasó y qué hacer",
+            "Un panel que te explica qué pasó y qué hacer",
             "A panel that explains what happened and what to do",
         ),
         T(
-            "Cuando una base queda en cuarentena, «Recuperar» te dice qué falló, en qué sentencia, cuánto quedó aplicado y qué acciones tienen sentido ahora. El diagnóstico no abre conexión al motor, porque el motor puede ser justo lo que falla.",
-            "When a database is quarantined, “Recover” tells you what failed, at which statement, how much was applied and which actions make sense now. The diagnosis opens no engine connection, because the engine may be exactly what is failing.",
+            "Cuando una base queda apartada, el panel de recuperación te dice qué falló, en qué paso, cuánto llegó a aplicarse y qué opciones tienes. Puedes comprobar el estado real de la base antes de decidir, sin adivinar.",
+            "When a database is set aside, the recovery panel tells you what failed, at which step, how much was applied and what your options are. You can check the database's real state before deciding, without guessing.",
         ),
         (
             T(
-                "El SQL numerado sentencia por sentencia, con la que falló abierta.",
-                "The SQL numbered statement by statement, with the failing one expanded.",
+                "El SQL de la versión, paso por paso, con el que falló resaltado.",
+                "The version's SQL, step by step, with the failing one highlighted.",
             ),
             T(
-                "«Comprobar esquema real» lee <code>INFORMATION_SCHEMA</code> y distingue presente, distinto o ausente.",
-                "“Check real schema” reads <code>INFORMATION_SCHEMA</code> and tells present, different or missing apart.",
+                "Una comprobación de solo lectura confirma qué partes del cambio ya existen.",
+                "A read-only check confirms which parts of the change already exist.",
             ),
             T(
-                "Cerrar una deriva vuelve a verificar en el servidor y audita la intención antes de mutar.",
-                "Closing a drift re-verifies on the server and audits the intent before mutating.",
-            ),
-            T(
-                "«Texto para una IA»: un resumen para pegar en un asistente, sin credenciales ni el error crudo.",
-                "“Text for an AI”: a summary to paste into an assistant, without credentials or the raw error.",
+                "Un resumen listo para pegar en un asistente de IA y pedirle ayuda, sin datos sensibles.",
+                "A summary ready to paste into an AI assistant and ask for help, without sensitive data.",
             ),
         ),
-        (("200", T("sentencias por diagnóstico", "statements per diagnosis")),),
+        (),
         Shot(
             "recovery.webp",
             T(
-                "Base en cuarentena con el panel de recuperación y la sentencia que falló",
-                "A quarantined database with the recovery panel and the failing statement",
+                "Base en cuarentena con el panel de recuperación",
+                "A quarantined database with the recovery panel",
             ),
             "/managed-databases/7/migrations",
         ),
@@ -246,68 +234,60 @@ FEATURES = (
         "aprobaciones",
         T("Lo destructivo necesita otra persona", "Destructive changes need someone else"),
         T(
-            "En un entorno protegido, una versión destructiva solo se ejecuta si otra persona la aprobó antes. Y una vez que una versión corre en alguna base, su SQL queda congelado: la corrección se hace con una versión nueva.",
-            "In a protected environment, a destructive version only runs if someone else approved it first. And once a version runs on any database, its SQL is frozen: the fix is a new version.",
+            "En producción, un cambio que borra tablas, columnas o datos no se ejecuta hasta que una segunda persona lo aprueba. Y una versión que ya corre en alguna base queda congelada: si hay que corregirla, se hace con una versión nueva y queda la historia.",
+            "In production, a change that drops tables, columns or data does not run until a second person approves it. And a version already running on any database is frozen: if it needs fixing, that is done with a new version and the history is kept.",
         ),
         (
             T(
-                "Cuenta como destructivo: <code>DROP</code>, <code>TRUNCATE</code>, <code>DELETE</code> sin <code>WHERE</code> y <code>ALTER … DROP COLUMN</code>.",
-                "Counted as destructive: <code>DROP</code>, <code>TRUNCATE</code>, <code>DELETE</code> without <code>WHERE</code> and <code>ALTER … DROP COLUMN</code>.",
+                "Datum detecta solo qué cambios son destructivos.",
+                "Datum detects on its own which changes are destructive.",
             ),
             T(
-                "No aprueba quien creó la versión ni quien editó su SQL por última vez.",
-                "Neither the version's author nor whoever last edited its SQL can approve it.",
+                "Quien escribió el cambio no puede aprobarlo.",
+                "Whoever wrote the change cannot approve it.",
             ),
             T(
-                "La aprobación se ata al hash del SQL: si cambia, vuelve a pedirse.",
-                "The approval is bound to the SQL hash: if it changes, it must be requested again.",
-            ),
-            T(
-                "Ejecutar exige el token del dry-run y volver a escribir el nombre de la base.",
-                "Running it requires the dry-run token and retyping the database name.",
+                "Si el SQL cambia después de aprobado, la aprobación se pierde y hay que pedirla de nuevo.",
+                "If the SQL changes after approval, the approval is lost and must be requested again.",
             ),
         ),
-        (("5 min", T("vida del token de confirmación", "confirmation token lifetime")),),
+        (),
         Shot(
             "destructive-approvals.webp",
             T(
-                "Versiones con SQL destructivo esperando la aprobación de otra persona",
-                "Versions with destructive SQL waiting for someone else's approval",
+                "Versiones destructivas esperando la aprobación de otra persona",
+                "Destructive versions waiting for someone else's approval",
             ),
             "/database-models/2/migrations?tab=approvals",
         ),
     ),
     Feature(
         "snapshot",
-        T("De una base existente a un blueprint", "From an existing database to a blueprint"),
+        T("Convierte una base existente en plantilla", "Turn an existing database into a template"),
         T(
-            "Fotografía la estructura de una base para crear un blueprint versionado, en una sola versión, por clase de objeto o a tu medida. Opcionalmente incluye datos semilla de tablas de catálogo como upsert idempotente.",
-            "Snapshot a database's structure to create a versioned blueprint, as a single version, by object class or your own way. Optionally include seed data from catalog tables as an idempotent upsert.",
+            "¿Ya tienes una base que funciona como quieres? Datum toma una foto de su estructura y la convierte en un blueprint versionado, listo para replicarse. Si lo necesitas, también incluye los datos de catálogo, como listas de países o estados.",
+            "Already have a database that works the way you want? Datum takes a snapshot of its structure and turns it into a versioned blueprint, ready to be replicated. If you need it, it also includes catalog data, such as lists of countries or states.",
         ),
         (
             T(
-                "Solo estructura por defecto; los datos semilla son opt-in por tabla.",
-                "Structure only by default; seed data is opt-in per table.",
+                "Por defecto copia solo la estructura, nunca los datos de negocio.",
+                "By default it copies only the structure, never business data.",
             ),
             T(
-                "Una tabla sin clave primaria no se incluye en los datos semilla.",
-                "A table without a primary key is left out of the seed data.",
+                "Eliges qué objetos entran y cómo se reparten en versiones.",
+                "You choose which objects go in and how they are split into versions.",
             ),
             T(
-                "Todo lo generado nace sin revisar y espera aprobación.",
-                "Everything generated is born unreviewed and awaits approval.",
+                "El resultado espera tu revisión antes de poder aplicarse.",
+                "The result waits for your review before it can be applied.",
             ),
         ),
-        (
-            ("1,000", T("filas por tabla", "rows per table")),
-            ("25", T("tablas con datos", "tables with data")),
-            ("4 MB", T("de SQL por versión", "of SQL per version")),
-        ),
+        (),
         Shot(
             "snapshot-objects.webp",
             T(
-                "Asistente para crear un blueprint desde el snapshot de una base",
-                "Wizard to create a blueprint from a database snapshot",
+                "Asistente para crear un blueprint desde una base existente",
+                "Wizard to create a blueprint from an existing database",
             ),
             "/database-models/from-snapshot",
         ),
@@ -315,37 +295,33 @@ FEATURES = (
     Feature(
         "comparacion",
         T(
-            "Compara dos bases y adopta la diferencia",
-            "Compare two databases and adopt the difference",
+            "Descubre en qué se diferencian dos bases",
+            "Find out how two databases differ",
         ),
         T(
-            "Detecta drift entre dos bases, por ejemplo staging contra producción. La comparación trabaja en tres capas (introspección, diff puro y DDL por dialecto) y empareja objetos por definición, no por nombres autogenerados.",
-            "Detect drift between two databases, such as staging against production. The comparison works in three layers (introspection, pure diff and per-dialect DDL) and matches objects by definition, not by auto-generated names.",
+            "Staging y producción deberían ser iguales, pero con el tiempo se separan. Datum compara dos bases, te muestra cada diferencia con su nivel de riesgo y genera el SQL exacto para alinearlas. Ese cambio lo puedes guardar como una versión nueva del blueprint o aplicarlo directamente.",
+            "Staging and production should match, but over time they drift apart. Datum compares two databases, shows you every difference with its risk level and generates the exact SQL to align them. You can save that change as a new blueprint version or apply it directly.",
         ),
         (
             T(
-                "Lo que no se puede demostrar aditivo se clasifica como destructivo.",
-                "Anything that cannot be proven additive is classified as destructive.",
+                "Compara por lo que cada objeto es, no por su nombre.",
+                "It compares by what each object is, not by its name.",
             ),
             T(
-                "Adopta el diff como versión nueva del blueprint o ejecútalo directo en una base sin blueprint.",
-                "Adopt the diff as a new blueprint version or run it directly on a database without a blueprint.",
+                "Ante la duda, un cambio se marca como riesgoso.",
+                "When in doubt, a change is flagged as risky.",
             ),
             T(
-                "Antes de actuar vuelve a tomar el snapshot para que nada cambie entre lo visto y lo ejecutado.",
-                "Before acting it re-takes the snapshot so nothing changes between what was seen and what runs.",
+                "Justo antes de actuar vuelve a comparar, por si algo cambió mientras tanto.",
+                "Right before acting it compares again, in case something changed in the meantime.",
             ),
         ),
-        (
-            ("24 h", T("vida de una comparación", "comparison lifetime")),
-            ("2,000", T("ítems por diff", "items per diff")),
-            ("8 MB", T("de DDL", "of DDL")),
-        ),
+        (),
         Shot(
             "schema-comparison.webp",
             T(
-                "DDL generado al comparar dos bases, con su rollback",
-                "DDL generated by comparing two databases, with its rollback",
+                "SQL generado al comparar dos bases, con cómo deshacerlo",
+                "SQL generated by comparing two databases, with how to undo it",
             ),
             "/schema-comparisons",
             dark_image="schema-comparison-dark.webp",
@@ -354,8 +330,8 @@ FEATURES = (
             Shot(
                 "schema-comparison-summary.webp",
                 T(
-                    "Resumen de una comparación con la composición del diff",
-                    "Summary of a comparison with the diff's composition",
+                    "Resumen de una comparación con la composición de las diferencias",
+                    "Summary of a comparison with the breakdown of differences",
                 ),
                 "/schema-comparisons",
             ),
@@ -363,19 +339,22 @@ FEATURES = (
     ),
     Feature(
         "canales",
-        T("Canales de liberación", "Release channels"),
         T(
-            "Los canales deciden qué versión consumen las bases nuevas y los lotes, en modo manual, derivado o siempre la última. El puntero nunca cae sobre una versión sin revisar, y las bases que ya están por encima del tope del canal no retroceden.",
-            "Channels decide which version new databases and batches consume, in manual, derived or always-latest mode. The pointer never lands on an unreviewed version, and databases already above the channel's cap do not go backwards.",
+            "Decide qué versión reciben las bases nuevas",
+            "Decide which version new databases receive",
+        ),
+        T(
+            "Con los canales de liberación eliges qué versión es la «estable» para las bases nuevas y para las actualizaciones masivas. Puedes moverlo a mano cuando estés listo o dejar que siga siempre a la última versión revisada.",
+            "With release channels you choose which version is the “stable” one for new databases and bulk updates. You can move it by hand when you are ready or let it always follow the latest reviewed version.",
         ),
         (
             T(
-                "Promover un canal manual es una acción explícita y auditada.",
-                "Promoting a manual channel is an explicit, audited action.",
+                "Un canal nunca apunta a una versión sin revisar.",
+                "A channel never points to an unreviewed version.",
             ),
             T(
-                "<code>apply-all</code> puede apuntar a un canal en lugar de a una versión fija.",
-                "<code>apply-all</code> can target a channel instead of a fixed version.",
+                "Las bases que ya van por delante del canal no retroceden.",
+                "Databases already ahead of the channel do not go backwards.",
             ),
         ),
         (),
@@ -390,71 +369,71 @@ FEATURES = (
 TOC = {
     "blueprints": T("Blueprints", "Blueprints"),
     "versiones": T("Versiones", "Versions"),
-    "fuente-de-verdad": T("Fuente de verdad", "Source of truth"),
+    "fuente-de-verdad": T("Estado por base", "Per-database status"),
     "aplicar": T("Aplicar", "Apply"),
-    "cuarentena": T("Cuarentena", "Quarantine"),
+    "cuarentena": T("Fallos a medias", "Half-applied failures"),
     "recuperacion": T("Recuperación", "Recovery"),
     "aprobaciones": T("Aprobaciones", "Approvals"),
-    "snapshot": T("Snapshot", "Snapshot"),
+    "snapshot": T("Desde una base", "From a database"),
     "comparacion": T("Comparación", "Comparison"),
     "canales": T("Canales", "Channels"),
 }
 
 LIFECYCLE = (
     (
-        T("Escribes la versión", "You write the version"),
+        T("Escribes el cambio", "You write the change"),
         T(
-            "En estilo MySQL. Datum le asigna número y checksum, la traduce a PostgreSQL y sugiere un rollback.",
-            "In MySQL style. Datum assigns a number and checksum, translates it to PostgreSQL and suggests a rollback.",
+            "En SQL, una sola vez. Datum lo numera, lo traduce para cada motor y propone cómo deshacerlo.",
+            "In SQL, once. Datum numbers it, translates it for each engine and proposes how to undo it.",
         ),
     ),
     (
-        T("Confirmas el rollback", "You confirm the rollback"),
+        T("Revisas cómo deshacerlo", "You review how to undo it"),
         T(
-            "Revisas el <code>down_sql</code> sugerido. Sin ese paso no vas a poder revertir.",
-            "You review the suggested <code>down_sql</code>. Without that step you will not be able to roll back.",
+            "Confirmas la propuesta de vuelta atrás, para tener una salida si algo sale mal.",
+            "You confirm the proposed way back, so you have an exit if something goes wrong.",
         ),
     ),
     (
-        T("Otra persona aprueba lo destructivo", "Someone else approves destructive changes"),
+        T("Otra persona aprueba lo delicado", "Someone else approves the risky parts"),
         T(
-            "Si toca un entorno protegido, la aprobación se ata al hash del SQL.",
-            "If it reaches a protected environment, the approval is bound to the SQL hash.",
+            "Si el cambio borra algo y va a producción, necesita el visto bueno de alguien más.",
+            "If the change deletes something and goes to production, it needs someone else's sign-off.",
         ),
     ),
     (
-        T("Dry-run", "Dry run"),
+        T("Ensayas", "You rehearse"),
         T(
-            "Ves qué está pendiente, qué lo bloquea, y obtienes el token de confirmación.",
-            "You see what is pending and what blocks it, and get the confirmation token.",
+            "Ves qué bases lo recibirán y si algo lo impide, sin ejecutar nada.",
+            "You see which databases will receive it and whether something prevents it, without running anything.",
         ),
     ),
     (
         T("Aplicas", "You apply"),
         T(
-            "A una base o a muchas, filtrando por entorno, por ids o por canal.",
-            "To one database or many, filtering by environment, by ids or by channel.",
+            "A una base o a muchas, eligiendo por entorno o por canal.",
+            "To one database or many, choosing by environment or by channel.",
         ),
     ),
     (
-        T("Si falla a medias", "If it fails halfway"),
+        T("Si falla, se contiene", "If it fails, it is contained"),
         T(
-            "Se deshace sola cuando puede; si no, la base entra en cuarentena con su checkpoint.",
-            "It undoes itself when it can; otherwise the database is quarantined with its checkpoint.",
+            "Se deshace solo cuando es seguro; si no, la base queda apartada con su avance guardado.",
+            "It undoes itself when it is safe; otherwise the database is set aside with its progress saved.",
         ),
     ),
     (
         T("Recuperas con guía", "You recover with guidance"),
         T(
-            "Diagnóstico, comprobación del esquema real y la acción que corresponda: reconciliar, cerrar la deriva o reintentar.",
-            "Diagnosis, a check of the real schema and the right action: reconcile, close the drift or retry.",
+            "El panel te explica qué pasó y te ofrece solo las acciones que tienen sentido.",
+            "The panel explains what happened and offers only the actions that make sense.",
         ),
     ),
     (
-        T("Promueves el canal", "You promote the channel"),
+        T("Lo liberas", "You release it"),
         T(
-            "Las bases nuevas y los lotes consumen la versión que el canal indique.",
-            "New databases and batches consume the version the channel points to.",
+            "Mueves el canal estable y las bases nuevas nacen con la versión correcta.",
+            "You move the stable channel and new databases are born with the right version.",
         ),
     ),
 )
@@ -467,8 +446,8 @@ def render(page: Page) -> str:
             page,
             T("Ciclo de vida", "Lifecycle"),
             T(
-                "De escribir una versión a tenerla en N bases",
-                "From writing a version to having it on N databases",
+                "De escribir un cambio a tenerlo en todas tus bases",
+                "From writing a change to having it on all your databases",
             ),
         )
         + timeline(page, LIFECYCLE)
@@ -477,8 +456,8 @@ def render(page: Page) -> str:
     detail = DetailPage(
         AREA,
         T(
-            "Datum guarda el esquema de cada tipo de base como una cadena de versiones SQL y lo aplica, revierte o marca en muchas bases reales, sabiendo siempre en qué versión está cada una. Cada paso que toca el motor tiene vista previa, confirmación y registro, y deja un rastro para recuperarse si algo falla a medias.",
-            "Datum keeps each kind of database's schema as a chain of SQL versions and applies, rolls back or stamps it across many real databases, always knowing which version each one is on. Every step that touches the engine has a preview, a confirmation and a record, and leaves a trail to recover if something fails halfway.",
+            "Lleva el esquema de muchas bases de datos como si fuera código: versionado, revisado y aplicado de forma controlada. Siempre sabes en qué versión está cada base, y si algo falla a la mitad, tienes un camino claro para recuperarte.",
+            "Manage the schema of many databases as if it were code: versioned, reviewed and applied in a controlled way. You always know which version each database is on, and if something fails halfway, you have a clear path to recover.",
         ),
         Shot(
             "blueprint-migrations.webp",
@@ -497,6 +476,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Esquemas y versiones · Datum", "Schemas and versions · Datum")
 DESCRIPTION = T(
-    "Blueprints versionados, aplicación con checkpoint por sentencia, cuarentena y recuperación guiada, aprobación de cambios destructivos y comparación de esquemas.",
-    "Versioned blueprints, application with a per-statement checkpoint, quarantine and guided recovery, approval of destructive changes and schema comparison.",
+    "Versiona el esquema de muchas bases como código: ensayos, aprobación de cambios delicados, recuperación guiada ante fallos y comparación entre bases.",
+    "Version the schema of many databases like code: rehearsals, approval of risky changes, guided recovery from failures and comparison between databases.",
 )

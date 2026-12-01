@@ -101,13 +101,13 @@ AREAS: tuple[Area, ...] = (
         T("Servidores", "Servers"),
         T("Servidores e inventario", "Servers and inventory"),
         T(
-            "Registra servidores con credencial cifrada, introspecciona sin leer filas, adopta lo que ya existe y gestiona usuarios y privilegios del motor.",
-            "Register servers with an encrypted credential, introspect without reading rows, adopt what already exists and manage engine users and privileges.",
+            "Todos tus servidores en un inventario: credenciales protegidas, estructura sin exponer datos, y usuarios y permisos gestionados sin entrar a cada uno.",
+            "All your servers in one inventory: protected credentials, structure without exposing data, and users and permissions managed without logging into each one.",
         ),
         (
-            T("Introspección", "Introspection"),
-            T("Reconciliación", "Reconciliation"),
-            T("Privilegios", "Privileges"),
+            T("Inventario", "Inventory"),
+            T("Adopción", "Adoption"),
+            T("Permisos", "Permissions"),
         ),
         "server-detail.webp",
     ),
@@ -118,13 +118,13 @@ AREAS: tuple[Area, ...] = (
         T("Esquemas", "Schemas"),
         T("Esquemas y versiones", "Schemas and versions"),
         T(
-            "Versiona el esquema como deltas SQL, aplícalo a muchas bases con checkpoint por sentencia y recupérate de un fallo a medias con un panel guiado.",
-            "Version the schema as SQL deltas, apply it to many databases with a per-statement checkpoint and recover from a half-applied failure with a guided panel.",
+            "Lleva la estructura de muchas bases como código: versionada, ensayada antes de aplicarse y con un camino claro para recuperarte si algo falla.",
+            "Manage the structure of many databases like code: versioned, rehearsed before it is applied and with a clear path to recover if something fails.",
         ),
         (
             T("Blueprints", "Blueprints"),
-            T("Cuarentena", "Quarantine"),
-            T("Diff de esquemas", "Schema diff"),
+            T("Recuperación", "Recovery"),
+            T("Comparación", "Comparison"),
         ),
         "blueprint-migrations.webp",
     ),
@@ -135,8 +135,8 @@ AREAS: tuple[Area, ...] = (
         T("Datos", "Data"),
         T("Movimiento de datos", "Moving data"),
         T(
-            "Clona entre servidores y motores, exporta en cuatro formatos, convierte collations y ejecuta SQL ad-hoc con la identidad que elijas.",
-            "Clone across servers and engines, export in four formats, convert collations and run ad-hoc SQL as the identity you choose.",
+            "Copia bases entre servidores, exporta en cuatro formatos, cambia su codificación y comprueba permisos con una consola SQL.",
+            "Copy databases between servers, export in four formats, change their encoding and check permissions with an SQL console.",
         ),
         (T("Clonado", "Cloning"), T("Exportación", "Export"), T("Consola SQL", "SQL console")),
         "database-clone.webp",
@@ -148,10 +148,14 @@ AREAS: tuple[Area, ...] = (
         T("Accesos", "Access"),
         T("Accesos y gobierno", "Access and governance"),
         T(
-            "Roles con alcance por entorno o servidor, segundo aprobador para toda elevación, separación de deberes, auditoría y cifrado rotable.",
-            "Roles scoped by environment or server, a second approver for every elevation, separation of duties, an audit log and rotatable encryption.",
+            "Cada persona puede justo lo que necesita: roles por entorno, doble aprobación para dar más poder y un registro de todo lo que pasa.",
+            "Each person can do just what they need: roles per environment, double approval to grant more power and a record of everything that happens.",
         ),
-        (T("Cuatro ojos", "Four eyes"), T("Entornos", "Environments"), T("Auditoría", "Audit log")),
+        (
+            T("Roles", "Roles"),
+            T("Doble aprobación", "Double approval"),
+            T("Auditoría", "Audit log"),
+        ),
         "gateway-user-access.webp",
     ),
     Area(
@@ -161,10 +165,10 @@ AREAS: tuple[Area, ...] = (
         T("Agentes", "Agents"),
         T("Agentes e integraciones", "Agents and integrations"),
         T(
-            "Una superficie MCP para asistentes de IA y una API de integración, con tokens acotados, opt-in explícito y veto de emergencia.",
-            "An MCP surface for AI assistants and an integration API, with scoped tokens, explicit opt-in and an emergency veto.",
+            "Conecta asistentes de IA y tus propias aplicaciones con llaves limitadas, acceso cerrado por defecto y bloqueo de emergencia.",
+            "Connect AI assistants and your own applications with limited keys, closed-by-default access and an emergency block.",
         ),
-        (T("MCP", "MCP"), T("Tokens", "Tokens"), T("Solo lectura", "Read-only")),
+        (T("IA", "AI"), T("Integraciones", "Integrations"), T("Solo lectura", "Read-only")),
         "api-tokens.webp",
     ),
     Area(
@@ -174,10 +178,10 @@ AREAS: tuple[Area, ...] = (
         T("Arquitectura", "Architecture"),
         T("Arquitectura y despliegue", "Architecture and deployment"),
         T(
-            "Cómo está construido: plano de control, adaptadores por motor, contrato validado en la SPA, Docker, Dokploy y los gates de CI.",
-            "How it is built: control plane, per-engine adapters, a contract validated in the SPA, Docker, Dokploy and the CI gates.",
+            "Cómo está construido y cómo ponerlo en marcha: tecnologías, despliegue con Docker y las pruebas que cuidan cada cambio.",
+            "How it is built and how to get it running: technologies, deployment with Docker and the tests that guard every change.",
         ),
-        (T("FastAPI", "FastAPI"), T("React", "React"), T("CI", "CI")),
+        (T("Python", "Python"), T("React", "React"), T("Docker", "Docker")),
         "sql-console.webp",
     ),
 )
@@ -348,18 +352,12 @@ def feature_block(page: Page, feature: Feature, *, reverse: bool) -> str:
         classes.append("has-shot")
         if reverse:
             classes.append("reverse")
-        shot_html = f'<div class="reveal">{browser_shot(page, feature.shot)}</div>'
-    extra = ""
-    if feature.extra_shots:
-        extra = (
-            '<div class="mini-gallery" style="grid-column:1/-1">'
-            + "".join(
-                f'<div class="reveal">{browser_shot(page, extra_shot)}</div>'
-                for extra_shot in feature.extra_shots
-            )
-            + "</div>"
-        )
-    return f'<div class="{" ".join(classes)}" id="{feature.anchor}">{text}{shot_html}{extra}</div>'
+        # Las capturas extra van en la MISMA columna que la principal: en una fila propia del
+        # grid, un bloque invertido dejaba el texto debajo de ellas en vez de al costado.
+        shots = (feature.shot, *feature.extra_shots)
+        stacked = "".join(browser_shot(page, shot) for shot in shots)
+        shot_html = f'<div class="shot-column reveal">{stacked}</div>'
+    return f'<div class="{" ".join(classes)}" id="{feature.anchor}">{text}{shot_html}</div>'
 
 
 @dataclass(frozen=True)

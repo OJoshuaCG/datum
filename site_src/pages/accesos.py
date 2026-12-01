@@ -1,110 +1,108 @@
 """Accesos y gobierno. Fuente: docs/features/authorization.md, authentication.md, environments.md,
 encryption.md, docs/api-reference.md §13 y §25, y en el frontend docs/authorization.md,
-capability-grants.md y separation-of-duties.md."""
+capability-grants.md y separation-of-duties.md.
+
+Es una página de producto, no documentación: se cuenta el beneficio en lenguaje claro y se dejan
+fuera variables de entorno, códigos de error y nombres de parámetros (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
-from layout import Feature, Page, Shot, T, area, esc, section_head
+from layout import Feature, Page, Shot, T, area, section_head
 
 AREA = area("accesos")
 
 FEATURES = (
     Feature(
         "usuarios",
-        T("Personas, no cuentas compartidas", "People, not shared accounts"),
+        T("Cada persona con su propia cuenta", "Every person with their own account"),
         T(
-            "Los usuarios del gateway son las personas que entran a Datum, distintos de las cuentas del motor. Solo un administrador de accesos los crea, y cada persona activa su cuenta con una invitación de un solo uso: nadie recibe una contraseña elegida por otro.",
-            "Gateway users are the people who sign in to Datum, separate from engine accounts. Only an access administrator creates them, and each person activates their account with a single-use invitation: nobody receives a password chosen by someone else.",
+            "Nada de cuentas compartidas. Cada persona entra a Datum con su usuario, que se activa con una invitación de un solo uso: nadie recibe una contraseña elegida por otra persona. Cuando alguien se va, su cuenta se desactiva y su historial se conserva.",
+            "No shared accounts. Each person signs in to Datum with their own user, activated through a single-use invitation: nobody receives a password chosen by someone else. When someone leaves, their account is deactivated and their history is kept.",
         ),
         (
             T(
-                "Aceptar una invitación responde igual ante cualquier falla, para no revelar qué cuentas existen.",
-                "Accepting an invitation answers the same way on any failure, so it does not reveal which accounts exist.",
+                "Solo quien administra accesos puede dar de alta personas.",
+                "Only whoever manages access can add people.",
             ),
             T(
-                "Una cuenta se desactiva, nunca se borra: ningún nombre de usuario se reutiliza.",
-                "An account is deactivated, never deleted: no username is ever reused.",
+                "Una cuenta nunca se borra, así que ningún nombre de usuario se reutiliza.",
+                "An account is never deleted, so no username is ever reused.",
             ),
             T(
-                "No se puede desactivar al último administrador de accesos.",
-                "The last access administrator cannot be deactivated.",
+                "Siempre queda al menos un administrador de accesos activo.",
+                "There is always at least one active access administrator.",
             ),
         ),
-        (("48 h", T("vida de una invitación", "invitation lifetime")),),
+        ((T("48 h", "48 h"), T("para aceptar una invitación", "to accept an invitation")),),
         Shot(
             "gateway-users.webp",
-            T(
-                "Usuarios del gateway con su rol y sus capacidades globales",
-                "Gateway users with their role and global capabilities",
-            ),
+            T("Personas con acceso a Datum y su rol", "People with access to Datum and their role"),
             "/gateway-users",
             dark_image="gateway-users-dark.webp",
         ),
     ),
     Feature(
         "roles",
+        T("Roles claros, de menor a mayor", "Clear roles, from least to most"),
         T(
-            "Tres roles en cadena y dos globales que no se mezclan",
-            "Three chained roles and two globals that do not mix",
-        ),
-        T(
-            "Cada persona tiene un rol base: viewer lee estructura, operator suma escritura que no destruye ni divulga y owner suma todo lo operativo, incluido lo destructivo. Aparte hay dos globales con deberes distintos, que ningún rol trae incluidos.",
-            "Each person has a base role: viewer reads structure, operator adds writes that neither destroy nor disclose, and owner adds everything operational, destructive actions included. Separately there are two globals with distinct duties, which no role includes.",
+            "Hay tres niveles para operar: quien solo consulta, quien crea y modifica sin poder borrar, y quien puede hacerlo todo. Aparte existen dos funciones especiales, una para administrar accesos y otra para la seguridad, que no se mezclan con la operación diaria.",
+            "There are three levels to operate: whoever only looks, whoever creates and changes without being able to delete, and whoever can do everything. Separately there are two special functions, one to manage access and one for security, which do not mix with day-to-day operations.",
         ),
         (
             T(
-                "<strong>access_admin</strong>: usuarios, accesos, capacidades puntuales, tokens y sesiones ajenas. No opera bases.",
-                "<strong>access_admin</strong>: users, access, one-off capabilities, tokens and other people's sessions. It does not operate databases.",
+                "Administrar accesos no da permiso para tocar las bases.",
+                "Managing access does not grant permission to touch the databases.",
             ),
             T(
-                "<strong>security_officer</strong>: servidores, catálogos, entornos y canales; lee la auditoría y rota el cifrado. No administra usuarios.",
-                "<strong>security_officer</strong>: servers, catalogs, environments and channels; reads the audit log and rotates encryption. It does not manage users.",
+                "La función de seguridad define las reglas y revisa la auditoría, pero no administra personas.",
+                "The security function defines the rules and reviews the audit log, but does not manage people.",
             ),
             T(
-                "Lo que otorga cada rol sale del catálogo del servidor, no de una lista en la interfaz.",
-                "What each role grants comes from the server's catalog, not from a list in the interface.",
+                "Cada acción del sistema exige un permiso concreto y declarado.",
+                "Every action in the system requires a specific, declared permission.",
             ),
         ),
-        (("46", T("capacidades declaradas", "declared capabilities")),),
+        (("46", T("permisos distintos, uno por acción", "distinct permissions, one per action")),),
         Shot(
             "roles-capabilities.webp",
-            T("Roles y capacidades del gateway", "Gateway roles and capabilities"),
+            T("Roles y lo que permite cada uno", "Roles and what each one allows"),
             "/gateway-users?tab=roles",
         ),
     ),
     Feature(
         "alcance",
         T(
-            "Dos capas: ¿puede hacerlo, y puede hacerlo aquí?",
-            "Two layers: can they do it, and can they do it here?",
+            "Permisos que dependen de dónde trabajas",
+            "Permissions that depend on where you work",
         ),
         T(
-            "Cada endpoint declara qué capacidad exige. La capa 1 pregunta si la persona podría hacerlo en algún lado; la capa 2, si puede hacerlo en este destino concreto. Un rol por entorno o por servidor reemplaza al rol base en ese alcance.",
-            "Every endpoint declares which capability it requires. Layer 1 asks whether the person could do it anywhere; layer 2, whether they can do it on this specific target. A role per environment or per server replaces the base role in that scope.",
+            "Una persona puede ser responsable en staging y solo observadora en producción. Los permisos se asignan por entorno o por servidor, y Datum revisa en cada acción si se pueden usar sobre ese destino concreto.",
+            "A person can be in charge in staging and just an observer in production. Permissions are assigned per environment or per server, and Datum checks on every action whether they apply to that specific target.",
         ),
         (
             T(
-                "Si dos roles aplican al mismo destino, manda el más restrictivo.",
-                "If two roles apply to the same target, the most restrictive one wins.",
+                "Si dos permisos se contradicen, gana el más restrictivo.",
+                "If two permissions contradict each other, the most restrictive one wins.",
             ),
             T(
-                "Una base sin entorno cuenta como del entorno más protegido.",
-                "A database without an environment counts as belonging to the most protected one.",
+                "Una base sin clasificar se trata como si fuera de producción.",
+                "An unclassified database is treated as if it were production.",
             ),
             T(
-                "Clonar, exportar o comparar exige la capacidad en ambos extremos.",
-                "Cloning, exporting or comparing requires the capability on both ends.",
+                "Copiar de un lado a otro exige permiso en ambos extremos.",
+                "Copying from one place to another requires permission on both ends.",
             ),
             T(
-                "CI rechaza cualquier ruta que no declare su capacidad.",
-                "CI rejects any route that does not declare its capability.",
+                "Antes de guardar ves el acceso efectivo que tendrá la persona.",
+                "Before saving you see the effective access the person will have.",
             ),
         ),
         (),
         Shot(
             "gateway-user-access.webp",
             T(
-                "Editor de accesos con capacidades globales, permisos por alcance y acceso efectivo",
-                "Access editor with global capabilities, scoped permissions and effective access",
+                "Editor de accesos con permisos por alcance y acceso efectivo",
+                "Access editor with scoped permissions and effective access",
             ),
             "/gateway-users/5/accesos",
         ),
@@ -112,40 +110,33 @@ FEATURES = (
     Feature(
         "cuatro-ojos",
         T(
-            "Toda elevación espera a una segunda persona",
-            "Every elevation waits for a second person",
+            "Dar más poder siempre requiere a una segunda persona",
+            "Granting more power always takes a second person",
         ),
         T(
-            "Dar owner, una capacidad global, una capacidad sensible o una excepción de emergencia es una elevación, y queda pendiente hasta que otro administrador de accesos la apruebe. Lo que no eleva se aplica en el acto, y quitar accesos nunca espera a nadie.",
-            "Granting owner, a global capability, a sensitive capability or an emergency exception is an elevation, and it stays pending until another access administrator approves it. Whatever does not elevate applies immediately, and removing access never waits for anyone.",
+            "Hacer a alguien responsable total, darle una función especial o un permiso sensible queda pendiente hasta que otro administrador lo apruebe. Así nadie puede darse más acceso a sí mismo ni crear una cuenta títere. Quitar accesos, en cambio, es inmediato.",
+            "Making someone fully in charge, giving them a special function or a sensitive permission stays pending until another administrator approves it. That way nobody can give themselves more access or create a puppet account. Removing access, on the other hand, is immediate.",
         ),
         (
             T(
-                "No aprueba quien lo pidió ni la persona afectada.",
-                "Neither the requester nor the affected person can approve.",
+                "No puede aprobar quien lo pidió ni la persona beneficiada.",
+                "Neither the requester nor the beneficiary can approve.",
             ),
             T(
-                "Si el acceso cambió desde el pedido, la solicitud se cancela sola.",
-                "If the access changed since the request, the request cancels itself.",
+                "Puedes dar un permiso puntual sobre un solo entorno sin cambiar el rol de nadie.",
+                "You can grant a one-off permission on a single environment without changing anyone's role.",
             ),
             T(
-                "Las capacidades puntuales se dan sobre un solo entorno o servidor, sin cambiar el rol.",
-                "One-off capabilities are granted on a single environment or server, without changing the role.",
-            ),
-            T(
-                "Una instalación nueva abre una ventana de arranque de 72 h que se cierra para siempre con el segundo administrador.",
-                "A new install opens a 72 h bootstrap window that closes for good with the second administrator.",
+                "Una instalación nueva tiene un periodo inicial para armar el equipo antes de exigir la doble aprobación.",
+                "A new installation has an initial period to set up the team before double approval is required.",
             ),
         ),
-        (
-            (T("7 días", "7 days"), T("para decidir una solicitud", "to decide a request")),
-            ("100", T("solicitudes por lote", "requests per batch")),
-        ),
+        ((T("7 días", "7 days"), T("para decidir una solicitud", "to decide on a request")),),
         Shot(
             "access-requests.webp",
             T(
-                "Solicitudes de elevación pendientes de un segundo aprobador",
-                "Elevation requests pending a second approver",
+                "Solicitudes esperando la aprobación de un segundo administrador",
+                "Requests waiting for a second administrator's approval",
             ),
             "/gateway-users?tab=pending",
         ),
@@ -153,106 +144,98 @@ FEATURES = (
     Feature(
         "separacion",
         T(
-            "Separación de deberes, con salida de emergencia",
-            "Separation of duties, with an emergency exit",
+            "Quien pone las reglas no las opera",
+            "Whoever sets the rules does not operate under them",
         ),
         T(
-            "Quien escribe la política no puede operar producción ni repartir accesos: security_officer no convive con owner ni con access_admin en la misma cuenta. Para casos urgentes hay una excepción con motivo y vencimiento, que también es una elevación.",
-            "Whoever writes policy cannot operate production or hand out access: security_officer cannot share an account with owner or access_admin. For urgent cases there is an exception with a reason and an expiry, which is itself an elevation.",
+            "La persona que define la política de seguridad no puede ser también quien opera producción o reparte accesos, porque podría saltarse sus propias barreras. Para una urgencia existe una excepción con motivo y fecha de vencimiento, que también necesita aprobación.",
+            "The person who defines the security policy cannot also be the one operating production or handing out access, because they could bypass their own safeguards. For an emergency there is an exception with a reason and an expiry date, which also needs approval.",
         ),
         (
             T(
-                "Un cambio que rompe una regla responde <code>409 access.sod_conflict</code>.",
-                "A change that breaks a rule answers <code>409 access.sod_conflict</code>.",
+                "Datum rechaza cualquier combinación de funciones que rompa la regla.",
+                "Datum rejects any combination of functions that breaks the rule.",
             ),
             T(
-                "La excepción pide un motivo de 20 a 500 caracteres.",
-                "The exception requires a 20 to 500 character reason.",
-            ),
-            T(
-                "Una combinación prohibida sin excepción pierde las capacidades de seguridad al leerse.",
-                "A forbidden combination without an exception loses the security capabilities when read.",
+                "Las excepciones están a la vista de todos y vencen solas.",
+                "Exceptions are visible to everyone and expire on their own.",
             ),
         ),
-        (("1–168 h", T("duración de la excepción", "exception duration")),),
+        (
+            (
+                T("Hasta 7 días", "Up to 7 days"),
+                T("dura una excepción de emergencia", "an emergency exception lasts"),
+            ),
+        ),
         Shot(
             "separation-of-duties.webp",
             T(
-                "Reglas de separación de deberes y excepciones vigentes",
-                "Separation of duties rules and active exceptions",
+                "Separación de funciones con una excepción de emergencia vigente",
+                "Separation of duties with an active emergency exception",
             ),
             "/gateway-users?tab=sod",
         ),
     ),
     Feature(
         "sesion",
-        T("Sesiones del lado del servidor y step-up", "Server-side sessions and step-up"),
         T(
-            "La sesión vive en el servidor y la cookie solo lleva un identificador firmado. Para acciones sensibles vuelves a confirmar tu contraseña, y esa ventana no se alarga con el uso.",
-            "The session lives on the server and the cookie only carries a signed identifier. For sensitive actions you confirm your password again, and that window does not extend with use.",
+            "Sesiones seguras y una confirmación extra para lo delicado",
+            "Secure sessions and an extra confirmation for sensitive actions",
+        ),
+        T(
+            "Tu sesión vive en el servidor y vence sola por inactividad. Antes de una acción sensible, como descargar datos o aprobar un cambio destructivo, Datum te pide confirmar tu contraseña otra vez.",
+            "Your session lives on the server and expires on its own after inactivity. Before a sensitive action, such as downloading data or approving a destructive change, Datum asks you to confirm your password again.",
         ),
         (
             T(
-                "Contraseñas con Argon2id; cookie httpOnly con <code>same_site=lax</code>.",
-                "Passwords with Argon2id; httpOnly cookie with <code>same_site=lax</code>.",
+                "Las contraseñas se guardan con un algoritmo diseñado para resistir ataques.",
+                "Passwords are stored with an algorithm designed to resist attacks.",
             ),
             T(
-                "Toda escritura exige el header CSRF y un origen permitido; el servidor recalcula el token.",
-                "Every write requires the CSRF header and an allowed origin; the server recomputes the token.",
+                "El inicio de sesión limita los intentos para frenar ataques de fuerza bruta.",
+                "Sign-in limits attempts to stop brute-force attacks.",
             ),
             T(
-                "Login limitado por IP, por IP más usuario y por usuario.",
-                "Login rate-limited per IP, per IP plus user and per user.",
-            ),
-            T(
-                "Cinco fallos seguidos de step-up revocan la sesión.",
-                "Five consecutive step-up failures revoke the session.",
+                "Varios fallos seguidos al reconfirmar cierran la sesión.",
+                "Several failed re-confirmations in a row end the session.",
             ),
         ),
         (
-            ("12 h", T("sesión máxima", "maximum session")),
-            ("60 min", T("de inactividad", "of inactivity")),
-            ("5 min", T("ventana de step-up", "step-up window")),
+            (T("12 h", "12 h"), T("de sesión como máximo", "maximum session")),
+            (T("60 min", "60 min"), T("de inactividad la cierran", "of inactivity end it")),
         ),
         Shot(
             "my-account.webp",
             T(
-                "Mi acceso: rol base y permisos por entorno y servidor",
-                "My access: base role and per-environment and per-server permissions",
+                "Mi acceso: rol y permisos por entorno y servidor",
+                "My access: role and permissions per environment and server",
             ),
             "/mi-cuenta",
         ),
     ),
     Feature(
         "entornos",
+        T("Producción se trata como producción", "Production is treated as production"),
         T(
-            "Entornos con política que el servidor hace cumplir",
-            "Environments with a policy the server enforces",
-        ),
-        T(
-            "Un entorno clasifica cada base y, a diferencia de una etiqueta, lleva una política. Producción nace bloqueando las migraciones destructivas, y cada entorno decide además si sus bases son alcanzables por agentes de IA.",
-            "An environment classifies each database and, unlike a label, carries a policy. Production starts out blocking destructive migrations, and each environment also decides whether its databases are reachable by AI agents.",
+            "Cada base se clasifica en un entorno, como desarrollo, staging o producción, y cada entorno tiene sus propias reglas. Producción bloquea los cambios destructivos hasta que alguien más los apruebe, y ningún botón de la interfaz se salta esa barrera.",
+            "Each database is classified into an environment, such as development, staging or production, and each environment has its own rules. Production blocks destructive changes until someone else approves them, and no button in the interface bypasses that safeguard.",
         ),
         (
             T(
-                "Se siembran <code>local</code>, <code>development</code>, <code>staging</code> y <code>production</code>.",
-                "<code>local</code>, <code>development</code>, <code>staging</code> and <code>production</code> are seeded.",
+                "Relajar las reglas de un entorno pide escribir su nombre para confirmar.",
+                "Relaxing an environment's rules requires typing its name to confirm.",
             ),
             T(
-                "<code>force</code> no saltea el bloqueo: es override de cuarentena y nada más.",
-                "<code>force</code> does not bypass the block: it is a quarantine override and nothing else.",
-            ),
-            T(
-                "Debilitar un entorno exige repetir su slug.",
-                "Weakening an environment requires retyping its slug.",
+                "Cada entorno decide si sus bases son visibles para los asistentes de IA.",
+                "Each environment decides whether its databases are visible to AI assistants.",
             ),
         ),
         (),
         Shot(
             "environments.webp",
             T(
-                "Entornos con su política y las bases asignadas",
-                "Environments with their policy and assigned databases",
+                "Entornos con sus reglas y las bases asignadas",
+                "Environments with their rules and assigned databases",
             ),
             "/admin?tab=environments",
         ),
@@ -260,82 +243,79 @@ FEATURES = (
     Feature(
         "auditoria",
         T(
-            "Auditoría que se puede seguir hasta el request",
-            "An audit log you can follow down to the request",
+            "Un registro de quién hizo qué, incluidos los intentos",
+            "A record of who did what, including attempts",
         ),
         T(
-            "La auditoría registra cambios de acceso con su antes y después, autenticación, denegaciones y acciones de tokens. La lee security_officer, no quien cambia los accesos, y cada entrada se cruza con los logs por su Request ID.",
-            "The audit log records access changes with their before and after, authentication, denials and token actions. It is read by security_officer, not by whoever changes access, and each entry is cross-referenced with the logs through its Request ID.",
+            "Cada cambio de accesos, cada inicio de sesión, cada operación sensible y cada intento rechazado queda registrado con quién, cuándo, sobre qué y con qué resultado. Lo revisa la función de seguridad, no quien reparte los accesos.",
+            "Every access change, every sign-in, every sensitive operation and every rejected attempt is recorded with who, when, on what and with what outcome. It is reviewed by the security function, not by whoever hands out access.",
         ),
         (
             T(
-                "Filtros por acción, tipo de actor, estado, Request ID y fechas.",
-                "Filters by action, actor type, status, Request ID and dates.",
+                "Los cambios de acceso guardan cómo estaban antes y cómo quedaron.",
+                "Access changes keep how things were before and how they ended up.",
             ),
             T(
-                "Los filtros viven en la URL, así que una búsqueda se comparte tal cual.",
-                "Filters live in the URL, so a search can be shared as is.",
+                "Una búsqueda se comparte con un enlace, con los filtros incluidos.",
+                "A search can be shared through a link, filters included.",
+            ),
+            T(
+                "Cada entrada se puede seguir hasta los registros técnicos del servidor.",
+                "Every entry can be traced to the server's technical logs.",
             ),
         ),
         (),
         Shot(
             "audit-log.webp",
             T(
-                "Registro de auditoría con las operaciones recientes y su resultado",
-                "Audit log with recent operations and their outcome",
+                "Registro de auditoría con las operaciones recientes",
+                "Audit log with recent operations",
             ),
             "/audit-log",
         ),
         extra_shots=(
             Shot(
                 "audit-detail.webp",
-                T("Detalle de una entrada de auditoría", "Detail of an audit log entry"),
-                "/audit-log?entrada=12",
+                T("Detalle de una entrada de auditoría", "Detail of an audit entry"),
+                "/audit-log?entrada=107",
             ),
         ),
     ),
     Feature(
         "cifrado",
         T(
-            "Cifrado rotable y recuperación controlada",
-            "Rotatable encryption and controlled recovery",
+            "Credenciales cifradas y una salida si pierdes el acceso",
+            "Encrypted credentials and a way back if you lose access",
         ),
         T(
-            "Las credenciales pseudo-root se cifran con Fernet usando una clave derivada por HKDF-SHA256. La rotación cambia la clave de datos y vuelve a cifrar todo sin reiniciar el servicio.",
-            "Pseudo-root credentials are encrypted with Fernet using an HKDF-SHA256 derived key. Rotation changes the data key and re-encrypts everything without restarting the service.",
+            "Las credenciales de tus servidores se guardan cifradas, y la clave se puede rotar sin detener el servicio. Si algún día se pierden todos los administradores, existe un procedimiento de recuperación controlado que no regala más permisos de los necesarios.",
+            "Your servers' credentials are stored encrypted, and the key can be rotated without stopping the service. If one day every administrator is lost, there is a controlled recovery procedure that does not hand out more permissions than needed.",
         ),
         (
             T(
-                "Rotar el cifrado es una capacidad exclusiva de security_officer.",
-                "Rotating encryption is a security_officer-only capability.",
+                "Solo la función de seguridad puede rotar el cifrado.",
+                "Only the security function can rotate encryption.",
             ),
             T(
-                "<code>ADMIN_RECOVERY=1</code> devuelve solo el rol de administrador de accesos y reabre la ventana de arranque.",
-                "<code>ADMIN_RECOVERY=1</code> restores only the access administrator role and reopens the bootstrap window.",
+                "La recuperación devuelve únicamente la administración de accesos.",
+                "Recovery only restores access administration.",
             ),
             T(
-                "La recuperación no toca la contraseña: recupera a quien la tiene.",
-                "Recovery does not touch the password: it recovers whoever holds it.",
+                "Requiere acceso al servidor donde corre Datum: no se activa desde la interfaz.",
+                "It requires access to the server where Datum runs: it cannot be triggered from the interface.",
             ),
         ),
         (),
-        Shot(
-            "crypto.webp",
-            T(
-                "Rotación del cifrado en la administración",
-                "Encryption rotation in the administration area",
-            ),
-            "/admin?tab=crypto",
-        ),
+        Shot("crypto.webp", T("Rotación del cifrado", "Encryption rotation"), "/admin?tab=crypto"),
     ),
 )
 
 TOC = {
-    "usuarios": T("Usuarios", "Users"),
+    "usuarios": T("Personas", "People"),
     "roles": T("Roles", "Roles"),
-    "alcance": T("Alcance", "Scope"),
-    "cuatro-ojos": T("Cuatro ojos", "Four eyes"),
-    "separacion": T("Separación de deberes", "Separation of duties"),
+    "alcance": T("Por entorno", "Per environment"),
+    "cuatro-ojos": T("Doble aprobación", "Double approval"),
+    "separacion": T("Separación de funciones", "Separation of duties"),
     "sesion": T("Sesión", "Session"),
     "entornos": T("Entornos", "Environments"),
     "auditoria": T("Auditoría", "Audit log"),
@@ -345,7 +325,7 @@ TOC = {
 # Matriz resumida de qué puede cada rol. Sale de docs/features/authorization.md §1.
 ROLE_MATRIX: tuple[tuple[T, tuple[bool, bool, bool, bool, bool]], ...] = (
     (
-        T("Leer estructura e inventario", "Read structure and inventory"),
+        T("Consultar estructura e inventario", "View structure and inventory"),
         (True, True, True, False, False),
     ),
     (
@@ -353,45 +333,54 @@ ROLE_MATRIX: tuple[tuple[T, tuple[bool, bool, bool, bool, bool]], ...] = (
         (False, True, True, False, False),
     ),
     (
-        T(
-            "Aplicar migraciones y operaciones destructivas",
-            "Apply migrations and destructive operations",
-        ),
+        T("Aplicar cambios y operaciones destructivas", "Apply changes and destructive operations"),
         (False, False, True, False, False),
     ),
     (
-        T("Administrar usuarios y accesos", "Manage users and access"),
+        T("Administrar personas y accesos", "Manage people and access"),
         (False, False, False, True, False),
     ),
     (
-        T("Registrar servidores y escribir la política", "Register servers and write policy"),
+        T("Registrar servidores y definir las reglas", "Register servers and define the rules"),
         (False, False, False, False, True),
     ),
     (
-        T("Leer la auditoría y rotar el cifrado", "Read the audit log and rotate encryption"),
+        T("Revisar la auditoría y rotar el cifrado", "Review the audit log and rotate encryption"),
         (False, False, False, False, True),
     ),
 )
 
+ROLE_HEADERS = (
+    T("Consulta", "Viewer"),
+    T("Operador", "Operator"),
+    T("Responsable", "Owner"),
+    T("Admin. de accesos", "Access admin"),
+    T("Seguridad", "Security"),
+)
+
+COL_SCOPE = 'scope="col"'
+ROW_SCOPE = 'scope="row"'
+
 
 def role_matrix(page: Page) -> str:
-    headers = ("viewer", "operator", "owner", "access_admin", "security_officer")
     yes = page.attr(T("Sí", "Yes"))
     no = page.attr(T("No", "No"))
-    head = "".join(f'<th scope="col"><code>{esc(name)}</code></th>' for name in headers)
+    head = "".join(page.tag("th", header, extra=COL_SCOPE) for header in ROLE_HEADERS)
     rows = "".join(
-        f"<tr>{page.tag('th', label, extra=chr(115) + 'cope=' + chr(34) + 'row' + chr(34))}"
+        f"<tr>{page.tag('th', label, extra=ROW_SCOPE)}"
         + "".join(
-            f'<td><span class="mark {"mark-yes" if allowed else "mark-no"}" role="img" aria-label="{yes if allowed else no}" data-i18n-attrs="aria-label">{"✓" if allowed else "—"}</span></td>'
+            f'<td><span class="mark {"mark-yes" if allowed else "mark-no"}" role="img" '
+            f'aria-label="{yes if allowed else no}" data-i18n-attrs="aria-label">'
+            f"{'✓' if allowed else '—'}</span></td>"
             for allowed in flags
         )
         + "</tr>"
         for label, flags in ROLE_MATRIX
     )
+    action = page.tag("th", T("Acción", "Action"), extra=COL_SCOPE)
     return (
         '<div class="table-wrap reveal"><table class="matrix">'
-        f"<thead><tr>{page.tag('th', T('Acción', 'Action'), extra=chr(115) + 'cope=' + chr(34) + 'col' + chr(34))}{head}</tr></thead>"
-        f"<tbody>{rows}</tbody></table></div>"
+        f"<thead><tr>{action}{head}</tr></thead><tbody>{rows}</tbody></table></div>"
     )
 
 
@@ -403,8 +392,8 @@ def render(page: Page) -> str:
             T("De un vistazo", "At a glance"),
             T("Quién puede qué", "Who can do what"),
             T(
-                "Resumen de los roles base y de lo que suma cada global, que siempre va encima de un rol base. Los alcances por entorno o servidor y las capacidades puntuales afinan esta tabla para cada persona.",
-                "Summary of the base roles and of what each global adds, always on top of a base role. Per-environment or per-server scopes and one-off capabilities fine-tune this table for each person.",
+                "Las dos funciones especiales se suman siempre a uno de los tres roles. Los permisos por entorno o servidor ajustan esta tabla para cada persona.",
+                "The two special functions are always added on top of one of the three roles. Per-environment or per-server permissions fine-tune this table for each person.",
             ),
         )
         + role_matrix(page)
@@ -413,8 +402,8 @@ def render(page: Page) -> str:
     detail = DetailPage(
         AREA,
         T(
-            "En Datum cada permiso es una capacidad declarada que el servidor revisa en cada petición. Los cambios sensibles necesitan una segunda persona, quien escribe la política no puede operar, y todo queda auditado.",
-            "In Datum every permission is a declared capability the server checks on every request. Sensitive changes need a second person, whoever writes policy cannot operate, and everything is audited.",
+            "Cada persona puede exactamente lo que necesita, donde lo necesita. Los cambios delicados requieren a una segunda persona, quien pone las reglas no las opera, y todo queda registrado.",
+            "Each person can do exactly what they need, where they need it. Sensitive changes require a second person, whoever sets the rules does not operate under them, and everything is recorded.",
         ),
         Shot(
             "gateway-user-access.webp",
@@ -432,6 +421,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Accesos y gobierno · Datum", "Access and governance · Datum")
 DESCRIPTION = T(
-    "Roles con alcance, segundo aprobador para toda elevación, separación de deberes, sesiones con step-up, entornos con política, auditoría y cifrado rotable.",
-    "Scoped roles, a second approver for every elevation, separation of duties, sessions with step-up, environments with policy, an audit log and rotatable encryption.",
+    "Roles claros por entorno, doble aprobación para dar más poder, separación de funciones, sesiones seguras, entornos protegidos y un registro de todo.",
+    "Clear roles per environment, double approval to grant more power, separation of duties, secure sessions, protected environments and a record of everything.",
 )

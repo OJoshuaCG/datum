@@ -1,6 +1,10 @@
 """Servidores e inventario. Fuente: docs/features/server-management.md, remote-connections.md,
 adoption-reconcile-snapshot.md, server-database-lifecycle.md, engine-users-management.md y
-permissions.md."""
+permissions.md.
+
+Es una página de producto, no documentación: se cuenta el beneficio en lenguaje claro y se dejan
+fuera variables de entorno, códigos de error y nombres de parámetros (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
 from layout import Card, Feature, Page, Shot, T, area, cards, section_head
@@ -15,31 +19,24 @@ FEATURES = (
             "Register a server once, with the credential under lock",
         ),
         T(
-            "Cada servidor guarda cómo conectarse: host, puerto, motor y una credencial pseudo-root. La contraseña se cifra al guardarla, solo se descifra en memoria al operar y nunca vuelve en una respuesta.",
-            "Each server stores how to connect: host, port, engine and a pseudo-root credential. The password is encrypted on save, only decrypted in memory to operate, and never comes back in a response.",
+            "Das de alta cada servidor MySQL, MariaDB o PostgreSQL con su dirección y una credencial de administración. A partir de ahí nadie más necesita conocer esa contraseña: Datum la guarda cifrada, la usa solo en el momento de operar y nunca la vuelve a mostrar.",
+            "You add each MySQL, MariaDB or PostgreSQL server with its address and an administration credential. From then on nobody else needs to know that password: Datum stores it encrypted, only uses it at the moment of operating and never shows it again.",
         ),
         (
             T(
-                "Motores <code>mysql</code>, <code>mariadb</code> y <code>postgresql</code> detrás de una interfaz común.",
-                "<code>mysql</code>, <code>mariadb</code> and <code>postgresql</code> engines behind a common interface.",
+                "Los tres motores se administran desde la misma pantalla y de la misma forma.",
+                "All three engines are managed from the same screen and in the same way.",
             ),
             T(
-                "Un mismo <code>(host, port)</code> no se puede registrar dos veces.",
-                "The same <code>(host, port)</code> cannot be registered twice.",
+                "Un botón prueba la conexión y te dice al instante si el servidor responde y qué versión tiene.",
+                "One button tests the connection and tells you right away whether the server responds and which version it runs.",
             ),
             T(
-                "La respuesta solo dice <code>has_root_password: true</code>: el secreto no sale nunca.",
-                "The response only says <code>has_root_password: true</code>: the secret never leaves.",
-            ),
-            T(
-                "«Probar conexión» deja el servidor <code>active</code> o <code>unreachable</code> y devuelve dialecto y versión.",
-                "“Test connection” sets the server to <code>active</code> or <code>unreachable</code> and returns dialect and version.",
+                "Un mismo servidor no se puede registrar dos veces por error.",
+                "The same server cannot be registered twice by mistake.",
             ),
         ),
-        (
-            ("Fernet", T("cifrado en reposo", "encryption at rest")),
-            ("HKDF-SHA256", T("derivación de clave", "key derivation")),
-        ),
+        (),
         Shot(
             "server-register.webp",
             T(
@@ -52,63 +49,58 @@ FEATURES = (
     Feature(
         "tls",
         T(
-            "TLS por servidor y una credencial que no puede escribir",
-            "Per-server TLS and a credential that cannot write",
+            "Conexiones cifradas y una llave aparte que solo puede leer",
+            "Encrypted connections and a separate key that can only read",
         ),
         T(
-            "Cada servidor tiene su política TLS, con la global como valor por defecto. Aparte de la pseudo-root puedes registrar una credencial de solo lectura, que es la única que usan los agentes de IA: el gateway la verifica intentando escribir y confirmando que el motor lo rechaza.",
-            "Each server has its own TLS policy, with the global one as the default. Besides the pseudo-root you can register a read-only credential, the only one AI agents use: the gateway verifies it by trying to write and confirming the engine refuses.",
+            "Puedes exigir conexiones cifradas con TLS servidor por servidor. Y para los asistentes de IA existe una credencial distinta, de solo lectura: Datum comprueba que de verdad no pueda escribir antes de dejarla usar.",
+            "You can require TLS-encrypted connections server by server. And for AI assistants there is a separate, read-only credential: Datum checks that it really cannot write before letting it be used.",
         ),
         (
             T(
-                "Modos <code>require</code>, <code>verify-ca</code>, <code>verify-full</code>, <code>prefer</code>, <code>allow</code> y <code>disable</code>.",
-                "<code>require</code>, <code>verify-ca</code>, <code>verify-full</code>, <code>prefer</code>, <code>allow</code> and <code>disable</code> modes.",
+                "Cada servidor puede tener su propio nivel de exigencia de cifrado.",
+                "Each server can have its own level of encryption requirements.",
             ),
             T(
-                "La credencial de solo lectura se crea con un clic o se carga a mano.",
-                "The read-only credential is provisioned in one click or entered by hand.",
+                "La credencial de solo lectura se crea con un clic.",
+                "The read-only credential is created in one click.",
             ),
             T(
-                "Sin esa credencial verificada, el servidor queda fuera del alcance de los agentes.",
-                "Without that verified credential, the server stays out of the agents' reach.",
+                "Sin esa credencial verificada, los agentes de IA no ven el servidor.",
+                "Without that verified credential, AI agents do not see the server.",
             ),
-        ),
-        (
-            ("10 s", T("timeout de conexión", "connection timeout")),
-            ("15 s", T("timeout por sentencia", "per-statement timeout")),
-            ("REMOTE_SSL_MODE", T("política global", "global policy")),
         ),
     ),
     Feature(
         "introspeccion",
         T(
-            "Introspección: toda la estructura, ninguna fila",
-            "Introspection: all the structure, no rows",
+            "Mira la estructura completa sin tocar un solo dato",
+            "See the whole structure without touching a single row",
         ),
         T(
-            "Datum lista bases, usuarios y tablas, y te muestra el esquema de cada tabla sin leer un solo dato de negocio. Los nombres pasan por una lista blanca antes de tocar el motor y los errores del motor se traducen a respuestas claras.",
-            "Datum lists databases, users and tables and shows you each table's schema without reading a single business row. Names go through an allowlist before touching the engine and engine errors are translated into clear responses.",
+            "Datum te muestra las bases, los usuarios, las tablas y cómo está construida cada una: columnas, claves e índices. Todo eso sin leer información de negocio, así que puedes explorar una base de producción sin exponer lo que contiene.",
+            "Datum shows you the databases, the users, the tables and how each one is built: columns, keys and indexes. All without reading business data, so you can explore a production database without exposing what it holds.",
         ),
         (
             T(
-                "Columnas, clave primaria, claves foráneas e índices de cada tabla.",
-                "Columns, primary key, foreign keys and indexes of each table.",
+                "Columnas, clave primaria, relaciones con otras tablas e índices, en una sola vista.",
+                "Columns, primary key, relations to other tables and indexes, in a single view.",
             ),
             T(
-                "Usa el Inspector de SQLAlchemy: solo consulta y funciona igual en los tres motores.",
-                "It uses SQLAlchemy's Inspector: it only reads and works the same on all three engines.",
+                "Funciona igual en los tres motores.",
+                "It works the same on all three engines.",
             ),
             T(
-                "Motor inalcanzable, timeout o sin permiso responden 502, 504 y 403 respectivamente.",
-                "An unreachable engine, a timeout or missing permission answer 502, 504 and 403 respectively.",
+                "Si el servidor no responde o no hay permiso, te lo dice con un mensaje claro.",
+                "If the server does not respond or there is no permission, it tells you with a clear message.",
             ),
         ),
         (),
         Shot(
             "server-introspection.webp",
             T(
-                "Pestaña de introspección con el esquema de una tabla: columnas, claves e índices",
-                "Introspection tab with a table's schema: columns, keys and indexes",
+                "Estructura de una tabla: columnas, clave primaria, índices y claves foráneas",
+                "A table's structure: columns, primary key, indexes and foreign keys",
             ),
             "/servers/1?tab=introspection",
         ),
@@ -116,33 +108,33 @@ FEATURES = (
     Feature(
         "reconciliacion",
         T(
-            "Adopta lo que ya existe, sin recrearlo",
-            "Adopt what already exists, without recreating it",
+            "Ordena lo que ya existe, sin volver a crearlo",
+            "Bring order to what already exists, without recreating it",
         ),
         T(
-            "La reconciliación compara lo que hay en el motor con lo que el gateway tiene registrado y clasifica cada base y cada usuario. Adoptar mete en el inventario algo que ya existe sin ejecutar DDL, y puede marcar en qué versión de su blueprint está.",
-            "Reconciliation compares what is on the engine with what the gateway has on record and classifies every database and user. Adopting brings something that already exists into the inventory without running DDL, and can record which blueprint version it is on.",
+            "Casi nunca se empieza de cero. Datum compara lo que hay realmente en cada servidor con lo que tiene registrado y te dice qué está gestionado, qué todavía no y qué desapareció por fuera. Adoptar una base la suma al inventario sin ejecutar nada sobre ella.",
+            "You almost never start from scratch. Datum compares what is really on each server with what it has on record and tells you what is managed, what is not yet and what disappeared outside of it. Adopting a database adds it to the inventory without running anything on it.",
         ),
         (
             T(
-                "Estados: gestionada, sin gestionar (adoptable) y huérfana (borrada por fuera del gateway).",
-                "States: managed, unmanaged (adoptable) and orphaned (dropped outside the gateway).",
+                "Tres estados claros: gestionada, pendiente de adoptar y huérfana.",
+                "Three clear states: managed, pending adoption and orphaned.",
             ),
             T(
-                "Una base adoptada puede convertirse en blueprint con un snapshot de su estructura.",
-                "An adopted database can become a blueprint with a snapshot of its structure.",
+                "Una base adoptada puede convertirse en la plantilla de muchas otras.",
+                "An adopted database can become the template for many others.",
             ),
             T(
-                "Lo generado por snapshot nace sin revisar y no se aplica hasta que alguien lo aprueba.",
-                "Anything generated by a snapshot is born unreviewed and cannot be applied until someone approves it.",
+                "Lo generado automáticamente espera la revisión de una persona antes de usarse.",
+                "Anything generated automatically waits for a person's review before it is used.",
             ),
         ),
         (),
         Shot(
             "server-reconcile.webp",
             T(
-                "Pestaña de reconciliación del servidor con bases y usuarios clasificados",
-                "Server reconciliation tab with classified databases and users",
+                "Reconciliación del servidor con bases adoptadas y pendientes",
+                "Server reconciliation with adopted and pending databases",
             ),
             "/servers/1?tab=reconcile",
         ),
@@ -150,67 +142,67 @@ FEATURES = (
     Feature(
         "bases",
         T(
-            "Crea y elimina bases con doble confirmación",
-            "Create and drop databases with double confirmation",
+            "Crea y elimina bases sin sustos",
+            "Create and drop databases without scares",
         ),
         T(
-            "Puedes crear y eliminar bases directo en el motor, estén o no en el inventario. El charset y la collation salen de un catálogo global, no de texto libre, y crear una base no otorga ningún privilegio a nadie.",
-            "You can create and drop databases straight on the engine, whether or not they are in the inventory. Charset and collation come from a global catalog, not free text, and creating a database grants nobody any privilege.",
+            "Crear una base es un formulario; eliminarla pide dos confirmaciones, incluido escribir su nombre exacto. Las bases del propio sistema están protegidas, y el juego de caracteres sale de un catálogo aprobado en lugar de escribirse a mano.",
+            "Creating a database is a form; dropping one requires two confirmations, including typing its exact name. The system's own databases are protected, and the character set comes from an approved catalog instead of being typed by hand.",
         ),
         (
             T(
-                "Eliminar pide una vista previa que emite un token firmado y, luego, el nombre exacto de la base.",
-                "Dropping requires a preview that issues a signed token, and then the database's exact name.",
+                "Una base nueva no le da permisos a nadie por defecto.",
+                "A new database grants nobody permissions by default.",
             ),
             T(
-                "Las bases de sistema (<code>mysql</code>, <code>sys</code>, <code>postgres</code>, <code>template0</code>…) están protegidas.",
-                "System databases (<code>mysql</code>, <code>sys</code>, <code>postgres</code>, <code>template0</code>…) are protected.",
+                "Puedes crear la base solo en el motor o también registrarla en el inventario.",
+                "You can create the database only on the engine or also register it in the inventory.",
             ),
             T(
-                "En PostgreSQL, las conexiones activas se pueden cortar antes del <code>DROP</code> de forma explícita.",
-                "In PostgreSQL, active connections can be explicitly terminated before the <code>DROP</code>.",
+                "Un catálogo global define qué combinaciones de charset y collation se pueden usar.",
+                "A global catalog defines which charset and collation combinations can be used.",
             ),
         ),
-        (
-            ("2 min", T("vida del token de borrado", "drop token lifetime")),
-            ("3/min", T("borrados por minuto", "drops per minute")),
-        ),
+        (),
         Shot(
             "charsets-catalog.webp",
             T(
-                "Catálogo global de charsets y collations habilitados por motor",
-                "Global catalog of enabled charsets and collations per engine",
+                "Catálogo global de charsets y collations habilitados",
+                "Global catalog of enabled charsets and collations",
             ),
             "/admin?tab=charsets",
         ),
     ),
     Feature(
         "usuarios",
-        T("Usuarios del motor por identidad física", "Engine users by physical identity"),
         T(
-            "Los usuarios del motor se gestionan por usuario y host, estén adoptados o no. Puedes crearlos, agregarles hosts, cambiar su contraseña en uno o en todos los hosts, y revelar una contraseña solo si la fijó el propio gateway, con la intención auditada antes de entregarla.",
-            "Engine users are managed by user and host, whether adopted or not. You can create them, add hosts, change their password on one or every host, and reveal a password only if the gateway set it, with the intent audited before it is handed over.",
+            "Usuarios de la base de datos, sin pasar contraseñas por chat",
+            "Database users, without passing passwords around in chat",
+        ),
+        T(
+            "Crea los usuarios con los que tus aplicaciones se conectan, agrégales accesos desde otros hosts y cambia o rota sus contraseñas desde la misma ficha. Si una contraseña la generó Datum, se puede revelar a quien tenga permiso, y ese momento queda registrado.",
+            "Create the users your applications connect with, give them access from other hosts and change or rotate their passwords from the same page. If Datum generated a password, it can be revealed to whoever is allowed, and that moment is recorded.",
         ),
         (
             T(
-                "MySQL usa <code>'usuario'@'host'</code>; PostgreSQL usa roles sin host.",
-                "MySQL uses <code>'user'@'host'</code>; PostgreSQL uses host-less roles.",
+                "Ves en un solo lugar qué puede hacer cada usuario y sobre qué bases.",
+                "You see in one place what each user can do and on which databases.",
             ),
             T(
-                "«Definir contraseña» la guarda en el gateway sin tocar el motor.",
-                "“Set password” stores it in the gateway without touching the engine.",
+                "Rotar una contraseña en todos los hosts a la vez es una sola acción.",
+                "Rotating a password on every host at once is a single action.",
             ),
             T(
-                "La cuenta pseudo-root del propio gateway está protegida contra cambios.",
-                "The gateway's own pseudo-root account is protected against changes.",
+                "La cuenta de administración que usa Datum está protegida contra cambios accidentales.",
+                "The administration account Datum uses is protected against accidental changes.",
             ),
         ),
         (),
         Shot(
             "server-users.webp",
             T(
-                "Usuarios del motor de un servidor agrupados por nombre con sus hosts",
-                "A server's engine users grouped by name with their hosts",
+                "Usuarios del motor de un servidor agrupados con sus hosts",
+                "A server's engine users grouped with their hosts",
             ),
             "/servers/1?tab=users",
         ),
@@ -218,8 +210,8 @@ FEATURES = (
             Shot(
                 "engine-user-identity.webp",
                 T(
-                    "Ficha de un usuario del motor con su identidad y permisos efectivos",
-                    "An engine user's page with its identity and effective permissions",
+                    "Permisos efectivos de un usuario del motor sobre cada base",
+                    "An engine user's effective permissions on each database",
                 ),
                 "/servers/1/users/app_tienda/%25",
             ),
@@ -228,37 +220,33 @@ FEATURES = (
     Feature(
         "privilegios",
         T(
-            "Privilegios con catálogo cerrado y delegación comprobada",
-            "Privileges with a closed catalog and verified delegation",
+            "Permisos precisos, aplicados a una base o a cien",
+            "Precise permissions, applied to one database or a hundred",
         ),
         T(
-            "Cada privilegio se valida contra un catálogo antes de llegar al motor, y Datum comprueba que su propia credencial pueda delegarlo. Los perfiles de permisos son plantillas por motor que aplicas a una base o a cien de una vez.",
-            "Every privilege is validated against a catalog before it reaches the engine, and Datum checks that its own credential can delegate it. Permission profiles are per-engine templates you apply to one database or a hundred at once.",
+            "Otorgas y revocas permisos eligiendo de una lista validada, no escribiendo comandos. Los perfiles guardan combinaciones de permisos que se repiten y los aplicas a muchas bases de una sola vez. Los permisos peligrosos se rechazan siempre.",
+            "You grant and revoke permissions by choosing from a validated list, not by typing commands. Profiles save permission combinations you repeat, and you apply them to many databases at once. Dangerous permissions are always rejected.",
         ),
         (
             T(
-                "Niveles: base, tabla, columna y rutina, más schema y secuencia en PostgreSQL.",
-                "Levels: database, table, column and routine, plus schema and sequence in PostgreSQL.",
+                "Permisos por base, tabla, columna o rutina.",
+                "Permissions per database, table, column or routine.",
             ),
             T(
-                "Tres clases: permitido, auditado y denegado; <code>SUPER</code> o <code>FILE</code> se rechazan siempre.",
-                "Three classes: allowed, audited and denied; <code>SUPER</code> or <code>FILE</code> are always rejected.",
+                "Antes de otorgar, Datum comprueba que de verdad pueda hacerlo, para no dejarte a medias.",
+                "Before granting, Datum checks that it really can, so it never leaves you halfway.",
             ),
             T(
-                "Si no puede delegar, responde 403 antes de enviar un solo DCL.",
-                "If it cannot delegate, it answers 403 before sending a single DCL statement.",
-            ),
-            T(
-                "<code>WITH GRANT OPTION</code> se trata como privilegio sensible.",
-                "<code>WITH GRANT OPTION</code> is treated as a sensitive privilege.",
+                "Dar a alguien la capacidad de repartir permisos se trata como algo sensible.",
+                "Giving someone the ability to hand out permissions is treated as sensitive.",
             ),
         ),
-        (("1–100", T("bases por aplicación de perfil", "databases per profile application")),),
+        (("1–100", T("bases por perfil, de una vez", "databases per profile, at once")),),
         Shot(
             "privileges.webp",
             T(
-                "Pestaña para otorgar o revocar privilegios a un usuario del motor",
-                "Tab to grant or revoke privileges for an engine user",
+                "Otorgar o revocar privilegios a un usuario del motor",
+                "Granting or revoking privileges for an engine user",
             ),
             "/servers/1/users/app_tienda/%25?tab=grants",
         ),
@@ -277,12 +265,12 @@ FEATURES = (
 
 TOC = {
     "registro": T("Registro", "Registration"),
-    "tls": T("TLS y solo lectura", "TLS and read-only"),
-    "introspeccion": T("Introspección", "Introspection"),
+    "tls": T("Cifrado", "Encryption"),
+    "introspeccion": T("Estructura", "Structure"),
     "reconciliacion": T("Adopción", "Adoption"),
     "bases": T("Bases", "Databases"),
-    "usuarios": T("Usuarios del motor", "Engine users"),
-    "privilegios": T("Privilegios", "Privileges"),
+    "usuarios": T("Usuarios", "Users"),
+    "privilegios": T("Permisos", "Permissions"),
 }
 
 PARITY = (
@@ -290,33 +278,33 @@ PARITY = (
         "users",
         T("Usuarios", "Users"),
         T(
-            "<code>'u'@'host'</code> en MySQL y MariaDB; un ROLE sin host en PostgreSQL.",
-            "<code>'u'@'host'</code> on MySQL and MariaDB; a host-less ROLE on PostgreSQL.",
+            "En MySQL un usuario va atado a un host; en PostgreSQL es un rol. Tú los gestionas igual.",
+            "In MySQL a user is tied to a host; in PostgreSQL it is a role. You manage them the same way.",
         ),
     ),
     Card(
         "database",
-        T("Dueño de una base", "Database owner"),
+        T("Dueños de las bases", "Database owners"),
         T(
-            "Lógico en MySQL; <code>OWNER</code> nativo en PostgreSQL.",
-            "Logical on MySQL; native <code>OWNER</code> on PostgreSQL.",
+            "Cada motor entiende la propiedad a su manera; Datum la traduce por ti.",
+            "Each engine understands ownership its own way; Datum translates it for you.",
         ),
         teal=True,
     ),
     Card(
         "languages",
-        T("Collation", "Collation"),
+        T("Idioma y orden", "Language and ordering"),
         T(
-            "En PostgreSQL es un locale del sistema y la base se crea desde <code>template0</code>.",
-            "On PostgreSQL it is an OS locale and the database is created from <code>template0</code>.",
+            "Charsets y collations se eligen de un catálogo que respeta las reglas de cada motor.",
+            "Charsets and collations are chosen from a catalog that follows each engine's rules.",
         ),
     ),
     Card(
         "layers",
-        T("Una sola interfaz", "One interface"),
+        T("Una sola forma de trabajar", "One way of working"),
         T(
-            "Una fábrica elige el adaptador por motor; el resto del gateway no distingue.",
-            "A factory picks the adapter per engine; the rest of the gateway does not care.",
+            "Las diferencias quedan dentro de Datum; tu equipo aprende una herramienta, no tres.",
+            "The differences stay inside Datum; your team learns one tool, not three.",
         ),
         teal=True,
     ),
@@ -331,8 +319,8 @@ def render(page: Page) -> str:
             T("Paridad", "Parity"),
             T("Tres motores, una sola forma de trabajar", "Three engines, one way of working"),
             T(
-                "Las diferencias de cada motor quedan dentro de su adaptador; tú operas igual.",
-                "Each engine's differences stay inside its adapter; you operate the same way.",
+                "MySQL, MariaDB y PostgreSQL no se comportan igual. Con Datum no tienes que recordarlo.",
+                "MySQL, MariaDB and PostgreSQL do not behave the same. With Datum you do not have to remember how.",
             ),
         )
         + cards(page, PARITY, columns=4)
@@ -341,14 +329,14 @@ def render(page: Page) -> str:
     detail = DetailPage(
         AREA,
         T(
-            "Datum registra cada servidor MySQL, MariaDB o PostgreSQL con una credencial pseudo-root cifrada y solo se conecta cuando hace falta. Compara lo que existe de verdad en el motor con lo que gestiona, y te deja adoptar, crear y otorgar sin regalar privilegios por defecto.",
-            "Datum registers each MySQL, MariaDB or PostgreSQL server with an encrypted pseudo-root credential and only connects when needed. It compares what really exists on the engine with what it manages, and lets you adopt, create and grant without handing out privileges by default.",
+            "Todos tus servidores MySQL, MariaDB y PostgreSQL en un solo inventario, con sus credenciales protegidas. Ves lo que existe de verdad en cada uno y gestionas bases, usuarios y permisos sin entrar al servidor.",
+            "All your MySQL, MariaDB and PostgreSQL servers in a single inventory, with their credentials protected. You see what really exists on each one and manage databases, users and permissions without logging into the server.",
         ),
         Shot(
             "server-detail.webp",
             T(
-                "Ficha de un servidor con sus bases y el estado de adopción de cada una",
-                "A server page with its databases and the adoption status of each",
+                "Ficha de un servidor con sus bases y el estado de cada una",
+                "A server page with its databases and the status of each",
             ),
             "/servers/1",
             dark_image="server-detail-dark.webp",
@@ -361,6 +349,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Servidores e inventario · Datum", "Servers and inventory · Datum")
 DESCRIPTION = T(
-    "Registro cifrado de servidores, introspección sin leer filas, adopción, usuarios del motor y privilegios con paridad entre MySQL, MariaDB y PostgreSQL.",
-    "Encrypted server registration, introspection without reading rows, adoption, engine users and privileges with parity across MySQL, MariaDB and PostgreSQL.",
+    "Un inventario de servidores MySQL, MariaDB y PostgreSQL con credenciales protegidas: estructura sin exponer datos, adopción de lo existente, usuarios y permisos.",
+    "An inventory of MySQL, MariaDB and PostgreSQL servers with protected credentials: structure without exposing data, adoption of what exists, users and permissions.",
 )

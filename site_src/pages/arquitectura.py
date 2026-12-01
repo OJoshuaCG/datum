@@ -1,6 +1,10 @@
 """Arquitectura y despliegue. Fuente: docs/api-reference.md §1 y §14, docs/features/api-versioning.md,
 response-format.md, rate-limiting.md, docs/dokploy-deployment.md, docker-compose.yml,
-.github/workflows/*.yml y, en el frontend, docs/architecture.md, docs/deployment.md y docs/adr/."""
+.github/workflows/*.yml y, en el frontend, docs/architecture.md, docs/deployment.md y docs/adr/.
+
+Es la página para el perfil técnico, pero sigue siendo presentación: nombra tecnologías y
+decisiones de diseño, no identificadores de código ni variables de entorno (esos viven en docs/).
+"""
 
 from detail import DetailPage, render_detail
 from layout import (
@@ -21,220 +25,182 @@ AREA = area("arquitectura")
 FEATURES = (
     Feature(
         "planos",
-        T("Plano de control y plano gestionado", "Control plane and managed plane"),
         T(
-            "El gateway guarda el inventario y las credenciales cifradas en su propia base de metadatos; nunca guarda datos de las bases que administra. Las operaciones de inventario no tocan tus servidores, y las que sí lo hacen abren una conexión y ejecutan SQL real, marcadas con 🔌 en la interfaz.",
-            "The gateway keeps the inventory and encrypted credentials in its own metadata database; it never stores data from the databases it manages. Inventory operations do not touch your servers, and those that do open a connection and run real SQL, marked with 🔌 in the interface.",
+            "Datum administra tus servidores, no guarda tus datos",
+            "Datum manages your servers, it does not store your data",
+        ),
+        T(
+            "Datum tiene su propia base de datos donde guarda solo el inventario: qué servidores existen, quién puede hacer qué y el historial de lo que pasó. Los datos de tus bases se quedan en tus servidores, y Datum solo se conecta a ellos cuando una operación lo requiere.",
+            "Datum has its own database where it keeps only the inventory: which servers exist, who can do what and the history of what happened. Your databases' data stays on your servers, and Datum only connects to them when an operation requires it.",
         ),
         (
             T(
-                "Motores destino: MySQL, MariaDB y PostgreSQL, cada uno con su adaptador.",
-                "Target engines: MySQL, MariaDB and PostgreSQL, each with its adapter.",
+                "En la interfaz, las acciones que tocan un servidor real están marcadas con 🔌.",
+                "In the interface, actions that touch a real server are marked with 🔌.",
             ),
             T(
-                "Los parámetros <code>provision</code> y <code>drop_remote</code> deciden si una operación también toca el motor.",
-                "The <code>provision</code> and <code>drop_remote</code> parameters decide whether an operation also touches the engine.",
+                "Un adaptador por motor encapsula las diferencias entre MySQL, MariaDB y PostgreSQL.",
+                "One adapter per engine encapsulates the differences between MySQL, MariaDB and PostgreSQL.",
             ),
             T(
-                "Cuando el motor falla, la API responde 502, 504 o 409 sin volcar el error crudo.",
-                "When the engine fails, the API answers 502, 504 or 409 without dumping the raw error.",
+                "Si un servidor falla, Datum responde con un mensaje claro sin exponer detalles internos.",
+                "If a server fails, Datum answers with a clear message without exposing internal details.",
             ),
         ),
     ),
     Feature(
         "backend",
-        T("Un backend FastAPI predecible", "A predictable FastAPI backend"),
         T(
-            "Rutas, controladores, modelos y servicios en capas, con la API versionada como sub-aplicación con sus propios middlewares. Todas las respuestas comparten un mismo envelope y todos los errores un mismo formato, con un código público estable.",
-            "Routes, controllers, models and services in layers, with the versioned API as a sub-application with its own middlewares. Every response shares the same envelope and every error the same shape, with a stable public code.",
+            "Un servidor predecible, construido con FastAPI",
+            "A predictable server, built with FastAPI",
+        ),
+        T(
+            "El servidor está escrito en Python con FastAPI y organizado en capas. Su API está versionada, todas las respuestas tienen la misma forma y todos los errores también, así que integrarse con él no da sorpresas.",
+            "The server is written in Python with FastAPI and organized in layers. Its API is versioned, every response has the same shape and so does every error, so integrating with it holds no surprises.",
         ),
         (
             T(
-                "<code>ApiResponse[T]</code> con <code>data</code>, <code>message</code> y <code>pagination</code>.",
-                "<code>ApiResponse[T]</code> with <code>data</code>, <code>message</code> and <code>pagination</code>.",
+                "Documentación interactiva de la API incluida.",
+                "Interactive API documentation included.",
             ),
             T(
-                "Cada petición lleva un Request ID que vuelve en el header <code>X-Request-ID</code>.",
-                "Every request carries a Request ID returned in the <code>X-Request-ID</code> header.",
+                "Cada petición lleva un identificador que permite seguirla de punta a punta en los registros.",
+                "Every request carries an identifier that lets you follow it end to end in the logs.",
             ),
             T(
-                "Rate limiting con SlowAPI, compartido entre réplicas mediante Valkey.",
-                "Rate limiting with SlowAPI, shared across replicas through Valkey.",
-            ),
-            T(
-                "Swagger y ReDoc por versión, bajo un interruptor propio.",
-                "Swagger and ReDoc per version, behind their own switch.",
+                "Límites de uso compartidos entre réplicas para frenar abusos.",
+                "Usage limits shared across replicas to stop abuse.",
             ),
         ),
-        (
-            ("100/min", T("límite global por defecto", "default global limit")),
-            ("252", T("endpoints", "endpoints")),
-        ),
+        (("250+", T("operaciones en la API", "operations in the API")),),
     ),
     Feature(
         "metadatos",
         T(
-            "Una base de metadatos con un solo head de migraciones",
-            "A metadata database with a single migration head",
+            "Actualizaciones de Datum que no se rompen a la mitad",
+            "Datum upgrades that do not break halfway",
         ),
         T(
-            "El gateway migra su propia base con Alembic al arrancar el contenedor, y CI prueba ese upgrade y su downgrade sobre MariaDB y PostgreSQL efímeros. Un guard exige que haya siempre un solo head, porque Git mezcla dos migraciones bifurcadas sin avisar.",
-            "The gateway migrates its own database with Alembic when the container starts, and CI tests that upgrade and its downgrade on ephemeral MariaDB and PostgreSQL. A guard requires a single head at all times, because Git merges two forked migrations without warning.",
+            "Datum actualiza su propia base de datos al arrancar, y cada versión se prueba antes, subiendo y bajando, sobre MariaDB y PostgreSQL reales. Las mismas lecciones que aplica a tus bases las aplica a sí mismo: cada paso se puede repetir sin romper nada.",
+            "Datum upgrades its own database on startup, and each version is tested beforehand, going up and down, on real MariaDB and PostgreSQL. It applies to itself the same lessons it applies to your databases: every step can be repeated without breaking anything.",
         ),
         (
             T(
-                "Cada paso de una migración es idempotente: MySQL y MariaDB no tienen DDL transaccional.",
-                "Every migration step is idempotent: MySQL and MariaDB have no transactional DDL.",
+                "Un control automático impide que dos actualizaciones se crucen.",
+                "An automatic check prevents two upgrades from crossing paths.",
             ),
             T(
-                "Las constraints se descubren por introspección, nunca por nombre escrito a mano.",
-                "Constraints are discovered by introspection, never by a hand-written name.",
+                "La base de Datum funciona sobre MariaDB o PostgreSQL.",
+                "Datum's own database runs on MariaDB or PostgreSQL.",
             ),
         ),
-        (("56", T("migraciones del gateway", "gateway migrations")),),
+        (),
     ),
     Feature(
         "frontend",
         T(
-            "Una SPA que no da el contrato por hecho",
-            "An SPA that does not take the contract for granted",
+            "Una aplicación web que no da nada por hecho",
+            "A web app that takes nothing for granted",
         ),
         T(
-            "La SPA de React guarda el estado del servidor en TanStack Query y valida cada respuesta con Zod en tiempo de ejecución, así que un cambio de forma en el backend se detecta al instante. Un componente nunca llama a <code>fetch</code> directamente.",
-            "The React SPA keeps server state in TanStack Query and validates every response with Zod at runtime, so a shape change in the backend is caught right away. A component never calls <code>fetch</code> directly.",
+            "La interfaz está hecha con React y TypeScript, y valida cada respuesta del servidor antes de mostrarla. Si algo cambia de forma inesperada, se detecta al instante en lugar de convertirse en un error silencioso.",
+            "The interface is built with React and TypeScript, and validates every server response before showing it. If something changes shape unexpectedly, it is caught right away instead of becoming a silent bug.",
         ),
         (
             T(
-                "Capas: contratos Zod, cliente API, servicios, hooks, componentes y páginas.",
-                "Layers: Zod contracts, API client, services, hooks, components and pages.",
+                "Cuando algo no está disponible, la pantalla explica por qué.",
+                "When something is not available, the screen explains why.",
             ),
             T(
-                "Las capacidades son una pista de interfaz: decide el servidor y toda pantalla maneja el 403.",
-                "Capabilities are an interface hint: the server decides and every screen handles the 403.",
+                "Si una acción pide confirmar tu contraseña, la interfaz te la pide y continúa sola.",
+                "If an action needs your password confirmed, the interface asks for it and carries on.",
             ),
-            T(
-                "El step-up es reactivo: ante un 403 pide la contraseña y reenvía la petición una vez.",
-                "Step-up is reactive: on a 403 it asks for the password and retries the request once.",
-            ),
-            T(
-                "Tema claro y oscuro con colores solo por tokens.",
-                "Light and dark theme with colors only through tokens.",
-            ),
+            T("Tema claro y oscuro.", "Light and dark theme."),
         ),
-        (
-            ("27", T("módulos de funcionalidad", "feature modules")),
-            ("211", T("archivos de prueba", "test files")),
-        ),
+        (("27", T("módulos en la aplicación", "modules in the app")),),
     ),
     Feature(
         "despliegue",
+        T("Se despliega con Docker", "It deploys with Docker"),
         T(
-            "Docker Compose o Dokploy, con la SPA en el mismo origen",
-            "Docker Compose or Dokploy, with the SPA on the same origin",
-        ),
-        T(
-            "Con Docker Compose levantas la base de metadatos, Valkey, la API y nginx con TLS; en Dokploy, Traefik reemplaza a nginx. La SPA se sirve desde el mismo origen que la API porque la cookie CSRF es host-only: el contenedor del frontend hace de proxy para la API, el MCP y el health check.",
-            "With Docker Compose you start the metadata database, Valkey, the API and nginx with TLS; on Dokploy, Traefik replaces nginx. The SPA is served from the same origin as the API because the CSRF cookie is host-only: the frontend container proxies the API, MCP and health check.",
+            "Un archivo de Docker Compose levanta todo lo necesario: la base de datos de Datum, una caché para los límites de uso, el servidor y un proxy con HTTPS. También está preparado para Dokploy. La aplicación web y la API se sirven desde la misma dirección, como exige una sesión segura.",
+            "A Docker Compose file brings up everything needed: Datum's database, a cache for usage limits, the server and a proxy with HTTPS. It is also ready for Dokploy. The web app and the API are served from the same address, as a secure session requires.",
         ),
         (
             T(
-                "Imagen del backend con Python 3.13 y uv, multi-stage.",
-                "Backend image with Python 3.13 and uv, multi-stage.",
+                "Incluye un perfil de prueba con servidores MariaDB y PostgreSQL para experimentar.",
+                "Includes a test profile with MariaDB and PostgreSQL servers to experiment with.",
             ),
             T(
-                "SPA construida con Node y servida por nginx con fallback de rutas y CSP.",
-                "SPA built with Node and served by nginx with route fallback and CSP.",
-            ),
-            T(
-                "Un perfil de prueba agrega motores MariaDB y PostgreSQL destino.",
-                "A test profile adds target MariaDB and PostgreSQL engines.",
-            ),
-            T(
-                "<code>/health</code> para liveness y <code>/health/ready</code> que consulta la base de metadatos.",
-                "<code>/health</code> for liveness and <code>/health/ready</code>, which queries the metadata database.",
+                "Comprobaciones de salud para que el orquestador sepa si Datum está listo.",
+                "Health checks so the orchestrator knows whether Datum is ready.",
             ),
         ),
+        (),
     ),
     Feature(
         "ci",
         T(
-            "Gates de CI que evitan que la calidad se degrade en silencio",
-            "CI gates that stop quality from degrading silently",
+            "Cada cambio pasa por miles de pruebas",
+            "Every change goes through thousands of tests",
         ),
         T(
-            "Cada push pasa por Ruff, la cobertura de autorización de cada ruta, actionlint, la suite completa de pytest y detección de secretos. Otros workflows exigen un solo head de migraciones, prueban upgrade y downgrade en motores reales y corren pruebas de extremo a extremo contra MySQL, MariaDB y PostgreSQL.",
-            "Every push goes through Ruff, per-route authorization coverage, actionlint, the full pytest suite and secret detection. Other workflows require a single migration head, test upgrade and downgrade on real engines and run end-to-end tests against MySQL, MariaDB and PostgreSQL.",
+            "Antes de integrarse, cada cambio pasa por la suite completa de pruebas, por el análisis de estilo y por la búsqueda de secretos filtrados. Otras verificaciones prueban las actualizaciones sobre bases reales y ejecutan escenarios completos contra MySQL, MariaDB y PostgreSQL.",
+            "Before it is merged, every change goes through the full test suite, style analysis and a search for leaked secrets. Other checks test upgrades on real databases and run complete scenarios against MySQL, MariaDB and PostgreSQL.",
         ),
         (
             T(
-                "Una ruta sin capacidad declarada no pasa CI.",
-                "A route without a declared capability does not pass CI.",
+                "Una nueva acción sin permiso declarado no pasa las verificaciones.",
+                "A new action without a declared permission does not pass the checks.",
             ),
             T(
-                "Motores efímeros en el runner: MySQL 8.0, MariaDB 11 y PostgreSQL 16.",
-                "Ephemeral engines on the runner: MySQL 8.0, MariaDB 11 and PostgreSQL 16.",
-            ),
-            T(
-                "Este mismo sitio se publica desde CI en GitHub Pages.",
-                "This very site is published from CI to GitHub Pages.",
+                "Este mismo sitio se publica automáticamente desde el repositorio.",
+                "This very site is published automatically from the repository.",
             ),
         ),
-        (
-            ("4,400+", T("funciones de prueba", "test functions")),
-            ("6", T("workflows", "workflows")),
-        ),
+        (("4,400+", T("pruebas automatizadas", "automated tests")),),
     ),
 )
 
 TOC = {
-    "planos": T("Planos", "Planes"),
-    "backend": T("Backend", "Backend"),
-    "metadatos": T("Metadatos", "Metadata"),
-    "frontend": T("Frontend", "Frontend"),
+    "planos": T("Tus datos", "Your data"),
+    "backend": T("Servidor", "Server"),
+    "metadatos": T("Actualizaciones", "Upgrades"),
+    "frontend": T("Aplicación web", "Web app"),
     "despliegue": T("Despliegue", "Deployment"),
-    "ci": T("CI", "CI"),
+    "ci": T("Pruebas", "Tests"),
 }
 
 BACKEND_TAGS = (
-    "Python 3.13",
+    "Python",
     "FastAPI",
-    "SQLAlchemy 2.0",
+    "SQLAlchemy",
     "Alembic",
-    "Pydantic v2",
+    "Pydantic",
     "sqlglot",
-    "SlowAPI",
     "Valkey",
     "uv",
-    "Ruff",
 )
-FRONTEND_TAGS = (
-    "React 19",
-    "TypeScript",
-    "Vite",
-    "TanStack Query",
-    "Zod",
-    "Tailwind CSS 4",
-    "React Router",
-    "Vitest",
-    "MSW",
-)
+FRONTEND_TAGS = ("React", "TypeScript", "Vite", "TanStack Query", "Zod", "Tailwind CSS", "Vitest")
 
 
 def stack_cards(page: Page) -> str:
     def tags(items: tuple[str, ...]) -> str:
         return "".join(f"<li>{item}</li>" for item in items)
 
+    backend_label = page.attr(T("Tecnologías del servidor", "Server technologies"))
+    frontend_label = page.attr(T("Tecnologías de la aplicación web", "Web app technologies"))
     return f"""
 <div class="stack">
   <article class="stack-card reveal">
-    <header><h3>datum · gateway</h3><a class="repo-link" href="{BACKEND_REPO}">{github_mark()}<span>OJoshuaCG/datum</span></a></header>
-    {page.tag("p", T("API versionada, adaptadores por motor, migraciones propias con Alembic y trabajos en segundo plano para clones, exportaciones y aplicaciones masivas.", "A versioned API, per-engine adapters, its own Alembic migrations and background jobs for clones, exports and bulk applies."))}
-    <ul class="tags" aria-label="{page.attr(T("Tecnologías del backend", "Backend technologies"))}" data-i18n-attrs="aria-label">{tags(BACKEND_TAGS)}</ul>
+    <header><h3>datum</h3><a class="repo-link" href="{BACKEND_REPO}">{github_mark()}<span>OJoshuaCG/datum</span></a></header>
+    {page.tag("p", T("El servidor: la API, la conexión con cada motor, las reglas de acceso y los trabajos en segundo plano.", "The server: the API, the connection to each engine, the access rules and the background jobs."))}
+    <ul class="tags" aria-label="{backend_label}" data-i18n-attrs="aria-label">{tags(BACKEND_TAGS)}</ul>
   </article>
   <article class="stack-card reveal">
-    <header><h3>datum-frontend · SPA</h3><a class="repo-link" href="{FRONTEND_REPO}">{github_mark()}<span>OJoshuaCG/datum-frontend</span></a></header>
-    {page.tag("p", T("Organizada por funcionalidad, con contratos Zod escritos a mano, guards de capacidad que explican el motivo de lo deshabilitado y tema claro u oscuro.", "Organized by feature, with hand-written Zod contracts, capability guards that explain why something is disabled, and a light or dark theme."))}
-    <ul class="tags" aria-label="{page.attr(T("Tecnologías del frontend", "Frontend technologies"))}" data-i18n-attrs="aria-label">{tags(FRONTEND_TAGS)}</ul>
+    <header><h3>datum-frontend</h3><a class="repo-link" href="{FRONTEND_REPO}">{github_mark()}<span>OJoshuaCG/datum-frontend</span></a></header>
+    {page.tag("p", T("La aplicación web con la que trabaja tu equipo, organizada por funcionalidad.", "The web app your team works with, organized by feature."))}
+    <ul class="tags" aria-label="{frontend_label}" data-i18n-attrs="aria-label">{tags(FRONTEND_TAGS)}</ul>
   </article>
 </div>"""
 
@@ -246,24 +212,24 @@ def quickstart(page: Page) -> str:
     return f"""
 <div class="quickstart">
   <div class="code-card reveal">
-    <header><span>Backend · datum</span><button class="copy-button" type="button" data-copy-target="code-backend">{icon("copy")}<span data-copy-label data-i18n>{copy_label}</span></button></header>
+    <header><span>datum</span><button class="copy-button" type="button" data-copy-target="code-backend">{icon("copy")}<span data-copy-label data-i18n>{copy_label}</span></button></header>
 <pre><code id="code-backend" translate="no"><span class="k">git clone</span> {BACKEND_REPO}.git
 <span class="k">cd</span> datum
 <span class="k">uv sync</span>
-<span class="k">cp</span> .env.example .env   <span class="c"># SECRET_KEY, ADMIN_PASSWORD, DB_*</span>
+<span class="k">cp</span> .env.example .env
 <span class="k">uv run</span> alembic upgrade head
 <span class="k">uv run</span> uvicorn main:app --reload</code></pre>
   </div>
   <div class="code-card reveal">
-    <header><span>Frontend · datum-frontend</span><button class="copy-button" type="button" data-copy-target="code-frontend">{icon("copy")}<span data-copy-label data-i18n>{copy_label}</span></button></header>
+    <header><span>datum-frontend</span><button class="copy-button" type="button" data-copy-target="code-frontend">{icon("copy")}<span data-copy-label data-i18n>{copy_label}</span></button></header>
 <pre><code id="code-frontend" translate="no"><span class="k">git clone</span> {FRONTEND_REPO}.git
 <span class="k">cd</span> datum-frontend
 <span class="k">pnpm install</span>
-<span class="k">cp</span> .env.example .env   <span class="c"># VITE_API_BASE_URL</span>
-<span class="k">pnpm dev</span>              <span class="c"># http://localhost:5173</span></code></pre>
+<span class="k">cp</span> .env.example .env
+<span class="k">pnpm dev</span></code></pre>
   </div>
 </div>
-{page.tag("p", T("La base de metadatos va en MariaDB o PostgreSQL. En una instalación vacía, el primer arranque crea un administrador de accesos que no opera bases; durante una ventana de 72 horas, ese administrador da de alta al owner, al oficial de seguridad y al segundo administrador. Con Docker hay un <code>docker-compose.yml</code> con MariaDB, Valkey y nginx, y Swagger queda en <code>/api/v1/docs</code>.", "The metadata database runs on MariaDB or PostgreSQL. On an empty install, the first start creates an access administrator who does not operate databases; during a 72-hour window, that administrator onboards the owner, the security officer and the second administrator. For Docker there is a <code>docker-compose.yml</code> with MariaDB, Valkey and nginx, and Swagger is served at <code>/api/v1/docs</code>."), "note")}"""
+{page.tag("p", T("Ajusta los archivos de configuración de ejemplo con tus valores. En una instalación nueva, el primer arranque crea un administrador de accesos, que da de alta al resto del equipo. Los detalles de cada opción están en la documentación de los repositorios.", "Adjust the example configuration files with your values. On a new installation, the first start creates an access administrator, who then adds the rest of the team. The details of every option are in the repositories' documentation."), "note")}"""
 
 
 def render(page: Page) -> str:
@@ -272,10 +238,7 @@ def render(page: Page) -> str:
         + section_head(
             page,
             T("Dos repositorios", "Two repositories"),
-            T(
-                "Backend y frontend, cada uno con su contrato",
-                "Backend and frontend, each with its own contract",
-            ),
+            T("El servidor y la aplicación web", "The server and the web app"),
         )
         + stack_cards(page)
         + "</div></section>"
@@ -283,10 +246,10 @@ def render(page: Page) -> str:
         + section_head(
             page,
             T("Empezar", "Get started"),
-            T("Levantarlo en local", "Run it locally"),
+            T("Pruébalo en tu equipo", "Try it on your machine"),
             T(
-                "Necesitas una base de metadatos y al menos un servidor destino al que apuntar. La SPA solo necesita saber dónde está la API.",
-                "You need a metadata database and at least one target server to point at. The SPA only needs to know where the API is.",
+                "Con una base de datos para Datum y un servidor al que apuntar ya puedes recorrer todo lo que viste en este sitio.",
+                "With a database for Datum and a server to point at you can already walk through everything you saw on this site.",
             ),
         )
         + quickstart(page)
@@ -295,8 +258,8 @@ def render(page: Page) -> str:
     detail = DetailPage(
         AREA,
         T(
-            "Datum separa el plano de control, el gateway y su base de metadatos, de los servidores que administra. Se despliega con Docker Compose o Dokploy, con la SPA y la API en el mismo origen, y cada cambio pasa por gates de CI contra motores reales.",
-            "Datum separates the control plane, the gateway and its metadata database, from the servers it manages. It deploys with Docker Compose or Dokploy, with the SPA and the API on the same origin, and every change goes through CI gates against real engines.",
+            "Por dentro, Datum es un servidor en Python y una aplicación web en React, pensados para que cada operación sea predecible. Se despliega con Docker y cada cambio en su código pasa por miles de pruebas.",
+            "Inside, Datum is a Python server and a React web app, designed so every operation is predictable. It deploys with Docker and every change to its code goes through thousands of tests.",
         ),
         None,
         FEATURES,
@@ -308,6 +271,6 @@ def render(page: Page) -> str:
 
 TITLE = T("Arquitectura y despliegue · Datum", "Architecture and deployment · Datum")
 DESCRIPTION = T(
-    "Plano de control y plano gestionado, backend FastAPI, SPA React con contratos validados, Docker, Dokploy y gates de CI contra motores reales.",
-    "Control plane and managed plane, a FastAPI backend, a React SPA with validated contracts, Docker, Dokploy and CI gates against real engines.",
+    "Cómo está construido Datum: un servidor en Python con FastAPI, una aplicación web en React, despliegue con Docker y miles de pruebas automatizadas.",
+    "How Datum is built: a Python server with FastAPI, a React web app, deployment with Docker and thousands of automated tests.",
 )

@@ -56,6 +56,8 @@ UNTRANSLATED_ALLOWED = (
     "datum-frontend · SPA",
     "Backend · datum",
     "Frontend · datum-frontend",
+    "datum",
+    "datum-frontend",
 )
 TECHNICAL_PREFIXES = (
     "/",
