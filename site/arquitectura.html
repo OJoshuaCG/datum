@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title data-i18n>Arquitectura y despliegue · Datum</title>
+  <meta name="description" content="Plano de control y plano gestionado, backend FastAPI, SPA React con contratos validados, Docker, Dokploy y gates de CI contra motores reales." data-i18n-attrs="content"/>
+  <meta name="color-scheme" content="light dark"/>
+  <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)"/>
+  <meta name="theme-color" content="#0b1020" media="(prefers-color-scheme: dark)"/>
+  <link rel="icon" type="image/svg+xml" href="assets/logos/datum-icon-app-dark.svg"/>
+  <link rel="apple-touch-icon" href="assets/logos/apple-touch-icon.png"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:title" content="Arquitectura y despliegue · Datum" data-i18n-attrs="content" data-i18n-key="Arquitectura y despliegue · Datum"/>
+  <meta property="og:description" content="Plano de control y plano gestionado, backend FastAPI, SPA React con contratos validados, Docker, Dokploy y gates de CI contra motores reales." data-i18n-attrs="content"/>
+  <meta property="og:image" content="https://ojoshuacg.github.io/datum/assets/logos/og-card.png"/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <!-- Fija el tema guardado antes de pintar, para evitar un parpadeo. -->
+  <script src="theme-init.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;600;700&amp;display=swap"/>
+  <link rel="stylesheet" href="styles.css"/>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-server" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></symbol><symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol><symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol><symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol><symbol id="i-compare" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></symbol><symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol><symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></symbol><symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 8V4H8"/><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol><symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></symbol><symbol id="i-audit" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/></symbol><symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></symbol><symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol><symbol id="i-check-circle" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol><symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol><symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41"/></symbol><symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol><symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol><symbol id="i-rollback" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol><symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol><symbol id="i-user-check" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/></symbol><symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/></symbol><symbol id="i-languages" viewBox="0 0 24 24"><path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7l10-5Z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></symbol><symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol><symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol><symbol id="i-git-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol><symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></symbol><symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></symbol><symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol><symbol id="i-workflow" viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/></symbol><symbol id="i-github" viewBox="0 0 24 24"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol></svg>
+
+<a class="skip-link" href="#contenido" data-i18n>Saltar al contenido</a>
+<header class="topbar">
+  <div class="container">
+    <a class="brand" href="index.html" aria-label="Datum, inicio" data-i18n-attrs="aria-label">
+      <img class="logo-light" src="assets/logos/datum-horizontal-light-sm.png" alt="Datum" width="398" height="128"/>
+      <img class="logo-dark" src="assets/logos/datum-horizontal-dark-sm.png" alt="Datum" width="398" height="128"/>
+    </a>
+    <nav class="nav" aria-label="Principal" data-i18n-attrs="aria-label"><a href="servidores.html"><span data-i18n>Servidores</span></a><a href="esquemas.html"><span data-i18n>Esquemas</span></a><a href="datos.html"><span data-i18n>Datos</span></a><a href="accesos.html"><span data-i18n>Accesos</span></a><a href="agentes.html"><span data-i18n>Agentes</span></a><a href="arquitectura.html" aria-current="page"><span data-i18n>Arquitectura</span></a></nav>
+    <div class="topbar-actions">
+      <a class="icon-button gh-link" href="https://github.com/OJoshuaCG/datum" aria-label="Ver en GitHub" data-i18n-attrs="aria-label"><svg class="github-mark" aria-hidden="true"><use href="#i-github"/></svg></a>
+      <button class="icon-button" type="button" id="theme-toggle" aria-label="Cambiar tema claro u oscuro" data-i18n-attrs="aria-label"><svg class="icon theme-icon-sun" aria-hidden="true"><use href="#i-sun"/></svg><svg class="icon theme-icon-moon" aria-hidden="true"><use href="#i-moon"/></svg></button>
+      <button class="lang-button" type="button" id="lang-toggle" aria-label="Cambiar el idioma a inglés" data-i18n-attrs="aria-label"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span id="lang-label" class="mono">EN</span></button>
+      <button class="icon-button menu-button" type="button" id="menu-toggle" aria-expanded="false" aria-controls="mobile-nav" aria-label="Abrir el menú" data-i18n-attrs="aria-label"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+  <nav class="mobile-nav" id="mobile-nav" aria-label="Menú" data-i18n-attrs="aria-label" hidden>
+    <div class="container"><ul><li><a href="servidores.html"><svg class="icon" aria-hidden="true"><use href="#i-server"/></svg><span data-i18n>Servidores</span></a></li><li><a href="esquemas.html"><svg class="icon" aria-hidden="true"><use href="#i-branch"/></svg><span data-i18n>Esquemas</span></a></li><li><a href="datos.html"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-i18n>Datos</span></a></li><li><a href="accesos.html"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg><span data-i18n>Accesos</span></a></li><li><a href="agentes.html"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg><span data-i18n>Agentes</span></a></li><li><a href="arquitectura.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span data-i18n>Arquitectura</span></a></li><li><a href="https://github.com/OJoshuaCG/datum"><svg class="github-mark" aria-hidden="true"><use href="#i-github"/></svg><span data-i18n>Código fuente en GitHub</span></a></li></ul></div>
+  </nav>
+</header>
+<main id="contenido">
+
+<section class="page-hero">
+  <div class="container page-hero-grid">
+    <div>
+      <nav aria-label="Ruta de navegación" data-i18n-attrs="aria-label"><ol class="breadcrumb"><li><a href="index.html" data-i18n>Inicio</a></li><li aria-current="page" data-i18n>Arquitectura</li></ol></nav>
+      <span class="eyebrow" data-i18n>Área</span>
+      <h1 data-i18n>Arquitectura y despliegue</h1>
+      <p class="lead" data-i18n>Datum separa el plano de control, el gateway y su base de metadatos, de los servidores que administra. Se despliega con Docker Compose o Dokploy, con la SPA y la API en el mismo origen, y cada cambio pasa por gates de CI contra motores reales.</p>
+      <ul class="toc" aria-label="En esta página" data-i18n-attrs="aria-label"><li><a href="#planos" data-i18n>Planos</a></li><li><a href="#backend" data-i18n>Backend</a></li><li><a href="#metadatos" data-i18n>Metadatos</a></li><li><a href="#frontend" data-i18n>Frontend</a></li><li><a href="#despliegue" data-i18n>Despliegue</a></li><li><a href="#ci" data-i18n>CI</a></li></ul>
+    </div>
+    <div class="reveal">
+<svg class="plane-diagram" viewBox="0 0 520 380" role="img" aria-label="Diagrama: la SPA habla con el gateway, y el gateway con MySQL, MariaDB y PostgreSQL" data-i18n-attrs="aria-label">
+  <path class="wire" d="M120 190 H200"/>
+  <path class="wire" d="M320 190 C370 190 370 70 420 70"/>
+  <path class="wire" d="M320 190 H420"/>
+  <path class="wire" d="M320 190 C370 190 370 310 420 310"/>
+  <path class="pulse" d="M120 190 H200" style="stroke-dasharray:10 70;animation-duration:1.6s"/>
+  <path class="pulse pulse-teal" d="M320 190 C370 190 370 70 420 70"/>
+  <path class="pulse pulse-teal" d="M320 190 H420"/>
+  <path class="pulse pulse-teal" d="M320 190 C370 190 370 310 420 310"/>
+  <rect class="node" x="20" y="150" width="100" height="80" rx="14"/>
+  <g transform="translate(58 162)"><rect class="glyph" x="0" y="0" width="24" height="17" rx="3"/><path class="glyph" d="M8 22h8M12 17v5"/></g>
+  <text class="label" x="70" y="206" text-anchor="middle" data-i18n>Tu equipo</text>
+  <text class="sublabel" x="70" y="221" text-anchor="middle">SPA</text>
+  <circle class="halo" cx="260" cy="190" r="86"/>
+  <rect class="node-core" x="200" y="140" width="120" height="100" rx="18"/>
+  <g transform="translate(248 154)"><path class="glyph glyph-core" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path class="glyph glyph-core" d="m8 11 3 3 5-5"/></g>
+  <text class="label" x="260" y="200" text-anchor="middle">Datum</text>
+  <text class="sublabel" x="260" y="216" text-anchor="middle" data-i18n>plano de control</text>
+  <text class="sublabel" x="260" y="230" text-anchor="middle">FastAPI</text>
+  <rect class="node" x="420" y="38" width="90" height="64" rx="12"/>
+  <text class="label" x="465" y="76" text-anchor="middle">MySQL</text>
+  <rect class="node" x="420" y="158" width="90" height="64" rx="12"/>
+  <text class="label" x="465" y="196" text-anchor="middle">MariaDB</text>
+  <rect class="node" x="420" y="278" width="90" height="64" rx="12"/>
+  <text class="label" x="465" y="316" text-anchor="middle">PostgreSQL</text>
+  <text class="sublabel" x="465" y="364" text-anchor="middle" data-i18n>plano gestionado</text>
+</svg></div>
+  </div>
+</section><section style="padding-top:1rem;padding-bottom:1rem"><div class="container"><div class="feature-block" id="planos"><div class="feature-text reveal"><h2 data-i18n>Plano de control y plano gestionado</h2><p data-i18n>El gateway guarda el inventario y las credenciales cifradas en su propia base de metadatos; nunca guarda datos de las bases que administra. Las operaciones de inventario no tocan tus servidores, y las que sí lo hacen abren una conexión y ejecutan SQL real, marcadas con 🔌 en la interfaz.</p><ul class="checklist"><li data-i18n>Motores destino: MySQL, MariaDB y PostgreSQL, cada uno con su adaptador.</li><li data-i18n>Los parámetros <code>provision</code> y <code>drop_remote</code> deciden si una operación también toca el motor.</li><li data-i18n>Cuando el motor falla, la API responde 502, 504 o 409 sin volcar el error crudo.</li></ul></div></div><div class="feature-block" id="backend"><div class="feature-text reveal"><h2 data-i18n>Un backend FastAPI predecible</h2><p data-i18n>Rutas, controladores, modelos y servicios en capas, con la API versionada como sub-aplicación con sus propios middlewares. Todas las respuestas comparten un mismo envelope y todos los errores un mismo formato, con un código público estable.</p><ul class="checklist"><li data-i18n><code>ApiResponse[T]</code> con <code>data</code>, <code>message</code> y <code>pagination</code>.</li><li data-i18n>Cada petición lleva un Request ID que vuelve en el header <code>X-Request-ID</code>.</li><li data-i18n>Rate limiting con SlowAPI, compartido entre réplicas mediante Valkey.</li><li data-i18n>Swagger y ReDoc por versión, bajo un interruptor propio.</li></ul><ul class="facts"><li><strong translate="no">100/min</strong><span data-i18n>límite global por defecto</span></li><li><strong translate="no">252</strong><span data-i18n>endpoints</span></li></ul></div></div><div class="feature-block" id="metadatos"><div class="feature-text reveal"><h2 data-i18n>Una base de metadatos con un solo head de migraciones</h2><p data-i18n>El gateway migra su propia base con Alembic al arrancar el contenedor, y CI prueba ese upgrade y su downgrade sobre MariaDB y PostgreSQL efímeros. Un guard exige que haya siempre un solo head, porque Git mezcla dos migraciones bifurcadas sin avisar.</p><ul class="checklist"><li data-i18n>Cada paso de una migración es idempotente: MySQL y MariaDB no tienen DDL transaccional.</li><li data-i18n>Las constraints se descubren por introspección, nunca por nombre escrito a mano.</li></ul><ul class="facts"><li><strong translate="no">56</strong><span data-i18n>migraciones del gateway</span></li></ul></div></div><div class="feature-block" id="frontend"><div class="feature-text reveal"><h2 data-i18n>Una SPA que no da el contrato por hecho</h2><p data-i18n>La SPA de React guarda el estado del servidor en TanStack Query y valida cada respuesta con Zod en tiempo de ejecución, así que un cambio de forma en el backend se detecta al instante. Un componente nunca llama a <code>fetch</code> directamente.</p><ul class="checklist"><li data-i18n>Capas: contratos Zod, cliente API, servicios, hooks, componentes y páginas.</li><li data-i18n>Las capacidades son una pista de interfaz: decide el servidor y toda pantalla maneja el 403.</li><li data-i18n>El step-up es reactivo: ante un 403 pide la contraseña y reenvía la petición una vez.</li><li data-i18n>Tema claro y oscuro con colores solo por tokens.</li></ul><ul class="facts"><li><strong translate="no">27</strong><span data-i18n>módulos de funcionalidad</span></li><li><strong translate="no">211</strong><span data-i18n>archivos de prueba</span></li></ul></div></div><div class="feature-block" id="despliegue"><div class="feature-text reveal"><h2 data-i18n>Docker Compose o Dokploy, con la SPA en el mismo origen</h2><p data-i18n>Con Docker Compose levantas la base de metadatos, Valkey, la API y nginx con TLS; en Dokploy, Traefik reemplaza a nginx. La SPA se sirve desde el mismo origen que la API porque la cookie CSRF es host-only: el contenedor del frontend hace de proxy para la API, el MCP y el health check.</p><ul class="checklist"><li data-i18n>Imagen del backend con Python 3.13 y uv, multi-stage.</li><li data-i18n>SPA construida con Node y servida por nginx con fallback de rutas y CSP.</li><li data-i18n>Un perfil de prueba agrega motores MariaDB y PostgreSQL destino.</li><li data-i18n><code>/health</code> para liveness y <code>/health/ready</code> que consulta la base de metadatos.</li></ul></div></div><div class="feature-block" id="ci"><div class="feature-text reveal"><h2 data-i18n>Gates de CI que evitan que la calidad se degrade en silencio</h2><p data-i18n>Cada push pasa por Ruff, la cobertura de autorización de cada ruta, actionlint, la suite completa de pytest y detección de secretos. Otros workflows exigen un solo head de migraciones, prueban upgrade y downgrade en motores reales y corren pruebas de extremo a extremo contra MySQL, MariaDB y PostgreSQL.</p><ul class="checklist"><li data-i18n>Una ruta sin capacidad declarada no pasa CI.</li><li data-i18n>Motores efímeros en el runner: MySQL 8.0, MariaDB 11 y PostgreSQL 16.</li><li data-i18n>Este mismo sitio se publica desde CI en GitHub Pages.</li></ul><ul class="facts"><li><strong translate="no">4,400+</strong><span data-i18n>funciones de prueba</span></li><li><strong translate="no">6</strong><span data-i18n>workflows</span></li></ul></div></div></div></section><section class="section-alt" id="stack"><div class="container"><div class="section-head"><span class="eyebrow" data-i18n>Dos repositorios</span><h2 data-i18n>Backend y frontend, cada uno con su contrato</h2></div>
+<div class="stack">
+  <article class="stack-card reveal">
+    <header><h3>datum · gateway</h3><a class="repo-link" href="https://github.com/OJoshuaCG/datum"><svg class="github-mark" aria-hidden="true"><use href="#i-github"/></svg><span>OJoshuaCG/datum</span></a></header>
+    <p data-i18n>API versionada, adaptadores por motor, migraciones propias con Alembic y trabajos en segundo plano para clones, exportaciones y aplicaciones masivas.</p>
+    <ul class="tags" aria-label="Tecnologías del backend" data-i18n-attrs="aria-label"><li>Python 3.13</li><li>FastAPI</li><li>SQLAlchemy 2.0</li><li>Alembic</li><li>Pydantic v2</li><li>sqlglot</li><li>SlowAPI</li><li>Valkey</li><li>uv</li><li>Ruff</li></ul>
+  </article>
+  <article class="stack-card reveal">
+    <header><h3>datum-frontend · SPA</h3><a class="repo-link" href="https://github.com/OJoshuaCG/datum-frontend"><svg class="github-mark" aria-hidden="true"><use href="#i-github"/></svg><span>OJoshuaCG/datum-frontend</span></a></header>
+    <p data-i18n>Organizada por funcionalidad, con contratos Zod escritos a mano, guards de capacidad que explican el motivo de lo deshabilitado y tema claro u oscuro.</p>
+    <ul class="tags" aria-label="Tecnologías del frontend" data-i18n-attrs="aria-label"><li>React 19</li><li>TypeScript</li><li>Vite</li><li>TanStack Query</li><li>Zod</li><li>Tailwind CSS 4</li><li>React Router</li><li>Vitest</li><li>MSW</li></ul>
+  </article>
+</div></div></section><section id="empezar"><div class="container"><div class="section-head"><span class="eyebrow" data-i18n>Empezar</span><h2 data-i18n>Levantarlo en local</h2><p data-i18n>Necesitas una base de metadatos y al menos un servidor destino al que apuntar. La SPA solo necesita saber dónde está la API.</p></div>
+<div class="quickstart">
+  <div class="code-card reveal">
+    <header><span>Backend · datum</span><button class="copy-button" type="button" data-copy-target="code-backend"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label data-i18n>Copiar</span></button></header>
+<pre><code id="code-backend" translate="no"><span class="k">git clone</span> https://github.com/OJoshuaCG/datum.git
+<span class="k">cd</span> datum
+<span class="k">uv sync</span>
+<span class="k">cp</span> .env.example .env   <span class="c"># SECRET_KEY, ADMIN_PASSWORD, DB_*</span>
+<span class="k">uv run</span> alembic upgrade head
+<span class="k">uv run</span> uvicorn main:app --reload</code></pre>
+  </div>
+  <div class="code-card reveal">
+    <header><span>Frontend · datum-frontend</span><button class="copy-button" type="button" data-copy-target="code-frontend"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span data-copy-label data-i18n>Copiar</span></button></header>
+<pre><code id="code-frontend" translate="no"><span class="k">git clone</span> https://github.com/OJoshuaCG/datum-frontend.git
+<span class="k">cd</span> datum-frontend
+<span class="k">pnpm install</span>
+<span class="k">cp</span> .env.example .env   <span class="c"># VITE_API_BASE_URL</span>
+<span class="k">pnpm dev</span>              <span class="c"># http://localhost:5173</span></code></pre>
+  </div>
+</div>
+<p class="note" data-i18n>La base de metadatos va en MariaDB o PostgreSQL. En una instalación vacía, el primer arranque crea un administrador de accesos que no opera bases; durante una ventana de 72 horas, ese administrador da de alta al owner, al oficial de seguridad y al segundo administrador. Con Docker hay un <code>docker-compose.yml</code> con MariaDB, Valkey y nginx, y Swagger queda en <code>/api/v1/docs</code>.</p></div></section><section aria-label="Otras áreas" data-i18n-attrs="aria-label"><div class="container pager"><a href="agentes.html"><small data-i18n>← Anterior</small><strong data-i18n>Agentes e integraciones</strong></a><a class="pager-next" href="index.html"><small data-i18n>Volver al inicio →</small><strong data-i18n>Inicio</strong></a></div></section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <span class="who">
+      <img class="logo-light" src="assets/logos/datum-emblem-light.svg" alt="" width="24" height="25"/>
+      <img class="logo-dark" src="assets/logos/datum-emblem-dark.svg" alt="" width="24" height="25"/>
+      <span><span data-i18n>© 2026 Datum · Creado por</span> <a href="https://ojoshuacg.github.io/OJoshuaCG/portfolio/" rel="author noopener">Joshua CG</a></span>
+    </span>
+    <nav aria-label="Enlaces del pie" data-i18n-attrs="aria-label">
+      <a href="https://github.com/OJoshuaCG/datum" data-i18n>Código fuente en GitHub</a>
+      <a href="https://github.com/OJoshuaCG/datum-frontend" data-i18n>Frontend en GitHub</a>
+      <a href="https://github.com/OJoshuaCG/datum/blob/main/docs/api-reference.md" data-i18n>Referencia de la API</a>
+    </nav>
+  </div>
+</footer>
+<dialog class="lightbox" id="lightbox" aria-label="Captura ampliada" data-i18n-attrs="aria-label">
+  <button class="icon-button lightbox-close" type="button" id="lightbox-close" aria-label="Cerrar" data-i18n-attrs="aria-label"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+  <img src="" alt=""/>
+</dialog>
+<script src="theme-toggle.js" defer></script>
+<script src="main.js" defer></script>
+<script src="i18n/arquitectura.js" defer></script>
+<script src="i18n.js" defer></script>
+</body>
+</html>
