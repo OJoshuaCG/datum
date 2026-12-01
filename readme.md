@@ -1,4 +1,15 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/logos/datum-horizontal-dark.png">
+    <img src="site/assets/logos/datum-horizontal-light.png" alt="Datum" width="320">
+  </picture>
+</p>
+
 # Datum
+
+**Sitio:** [ojoshuacg.github.io/datum](https://ojoshuacg.github.io/datum/) — recorrido por todas
+las funcionalidades, con capturas. Se genera con `python3 site_src/build.py` y se publica desde
+`site/` con `.github/workflows/pages.yml`.
 
 > **Plano de control de un parque de servidores de bases de datos.** Registra servidores
 > remotos (MySQL, MariaDB, PostgreSQL) con una credencial *pseudo-root* y administra lo que
