@@ -1,0 +1,45 @@
+# Publica el landing page (`site/`) en GitHub Pages.
+#
+# POR QUÉ UNA CARPETA PROPIA Y NO `docs/`
+# ---------------------------------------
+# `docs/` es documentación interna de desarrollo (decisiones, incidentes, planes). Servir Pages
+# desde ahí haría que Jekyll publicara todo ese markdown como sitio. Este workflow sube SOLO
+# `site/`, que es HTML estático sin build: lo que está en el repo es exactamente lo que se sirve.
+#
+# Requiere, una vez: Settings → Pages → Source: "GitHub Actions".
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+# Mínimo privilegio: leer el árbol y escribir solo en Pages (con el token OIDC que exige el deploy).
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Un deploy a la vez; uno nuevo no cancela al que está publicando para no dejar el sitio a medias.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
