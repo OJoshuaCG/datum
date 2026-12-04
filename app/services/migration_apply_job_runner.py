@@ -35,7 +35,12 @@ _pool = InProcessJobPool(
 
 def enqueue(job_id: int, plan: Any, admin: Any) -> None:
     """Encola el recorrido del job. ``plan`` y ``admin`` viajan en memoria (ver el docstring)."""
-    _pool.submit(_run, job_id, plan, admin)
+    _pool.submit_job(job_id, _run, job_id, plan, admin)
+
+
+def live_ids() -> frozenset[int]:
+    """Ids de apply-all con worker en cola o corriendo en este proceso (lo consulta el reaper)."""
+    return _pool.live_job_ids()
 
 
 def _run(job_id: int, plan: Any, admin: Any) -> None:

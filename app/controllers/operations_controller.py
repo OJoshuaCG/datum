@@ -12,10 +12,11 @@ frecuencia, no un listado. Reglas de diseño (el porqué completo en
 - **Los jobs hijos de un lote de clonado no se listan aparte**: el lote es el agrupador y ya cuenta
   su avance. Listar ambos duplicaría la operación en la barra.
 - **``pending`` solo donde significa «en cola»** (ver ``operations_catalog``).
+- **Lo abandonado no se lista** (sin avance > ``ABANDONED_AFTER`` y sin worker vivo), corra o no el
+  reaper: ver ``app/services/abandoned_operations.py``.
 """
 
 from datetime import UTC, datetime, timedelta
-
 
 from app.core.actor import Actor
 from app.core.database import Database
@@ -26,6 +27,7 @@ from app.models.database_model import DatabaseModel
 from app.models.export_job import ExportJob
 from app.models.migration_apply_job import MigrationApplyJob
 from app.services import operations_catalog as catalog
+from app.services.abandoned_operations import not_abandoned_clause
 from app.services.capability_catalog import Capability
 
 #: Capacidad de lectura que ya exige el listado o el detalle de cada tipo.
@@ -99,8 +101,19 @@ class OperationsController:
             "created_by_username": getattr(row, "created_by_username", None),
         }
 
+    @staticmethod
+    def _exclude_abandoned(query, kind: str, session, now: datetime):
+        """
+        Quita lo abandonado (sin avance > umbral y sin worker vivo) AUNQUE el reaper no haya
+        corrido todavía: el endpoint no puede depender de que una tarea periódica esté al día.
+        """
+        clause = not_abandoned_clause(kind, session, now)
+        if clause is None:
+            return query
+        return query.filter(clause)
+
     def _apply_all(self, session, now: datetime) -> list[dict]:
-        rows = (
+        query = (
             session.query(
                 MigrationApplyJob.id,
                 MigrationApplyJob.status,
@@ -116,10 +129,9 @@ class OperationsController:
             )
             .outerjoin(DatabaseModel, DatabaseModel.id == MigrationApplyJob.model_id)
             .filter(MigrationApplyJob.status.in_(catalog.ACTIVE_STATUSES_BY_KIND[catalog.KIND_APPLY_ALL]))
-            .order_by(MigrationApplyJob.updated_at.desc())
-            .limit(catalog.LIMIT_PER_KIND)
-            .all()
         )
+        query = self._exclude_abandoned(query, catalog.KIND_APPLY_ALL, session, now)
+        rows = query.order_by(MigrationApplyJob.updated_at.desc()).limit(catalog.LIMIT_PER_KIND).all()
         return [
             {
                 **self._base(catalog.KIND_APPLY_ALL, r, now),
@@ -135,7 +147,7 @@ class OperationsController:
 
     def _clone_batches(self, session, now: datetime) -> tuple[list[dict], set[int]]:
         """Lotes vivos y los ids de los jobs hijos (que no se listan aparte)."""
-        batches = (
+        batches_query = (
             session.query(
                 CloneBatch.id,
                 CloneBatch.status,
@@ -148,10 +160,9 @@ class OperationsController:
                 CloneBatch.target_server_id,
             )
             .filter(CloneBatch.status.in_(catalog.ACTIVE_STATUSES_BY_KIND[catalog.KIND_CLONE_BATCH]))
-            .order_by(CloneBatch.updated_at.desc())
-            .limit(catalog.LIMIT_PER_KIND)
-            .all()
         )
+        batches_query = self._exclude_abandoned(batches_query, catalog.KIND_CLONE_BATCH, session, now)
+        batches = batches_query.order_by(CloneBatch.updated_at.desc()).limit(catalog.LIMIT_PER_KIND).all()
         if not batches:
             return [], set()
         batch_ids = [b.id for b in batches]
@@ -194,6 +205,7 @@ class OperationsController:
             CloneJob.target_server_id,
             CloneJob.target_database_name,
         ).filter(CloneJob.status.in_(catalog.ACTIVE_STATUSES_BY_KIND[catalog.KIND_CLONE]))
+        query = self._exclude_abandoned(query, catalog.KIND_CLONE, session, now)
         if exclude:
             query = query.filter(CloneJob.id.notin_(exclude))
         rows = query.order_by(CloneJob.updated_at.desc()).limit(catalog.LIMIT_PER_KIND).all()
@@ -210,7 +222,7 @@ class OperationsController:
         ]
 
     def _exports(self, session, now: datetime) -> list[dict]:
-        rows = (
+        query = (
             session.query(
                 ExportJob.id,
                 ExportJob.status,
@@ -222,10 +234,9 @@ class OperationsController:
                 ExportJob.database_name,
             )
             .filter(ExportJob.status.in_(catalog.ACTIVE_STATUSES_BY_KIND[catalog.KIND_EXPORT]))
-            .order_by(ExportJob.updated_at.desc())
-            .limit(catalog.LIMIT_PER_KIND)
-            .all()
         )
+        query = self._exclude_abandoned(query, catalog.KIND_EXPORT, session, now)
+        rows = query.order_by(ExportJob.updated_at.desc()).limit(catalog.LIMIT_PER_KIND).all()
         return [
             {
                 **self._base(catalog.KIND_EXPORT, r, now),
@@ -237,7 +248,7 @@ class OperationsController:
         ]
 
     def _collations(self, session, now: datetime) -> list[dict]:
-        rows = (
+        query = (
             session.query(
                 CollationConversionJob.id,
                 CollationConversionJob.status,
@@ -254,9 +265,10 @@ class OperationsController:
                     catalog.ACTIVE_STATUSES_BY_KIND[catalog.KIND_COLLATION]
                 )
             )
-            .order_by(CollationConversionJob.updated_at.desc())
-            .limit(catalog.LIMIT_PER_KIND)
-            .all()
+        )
+        query = self._exclude_abandoned(query, catalog.KIND_COLLATION, session, now)
+        rows = (
+            query.order_by(CollationConversionJob.updated_at.desc()).limit(catalog.LIMIT_PER_KIND).all()
         )
         return [
             {

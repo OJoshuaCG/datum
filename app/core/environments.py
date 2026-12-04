@@ -422,6 +422,20 @@ MIGRATION_CAPTURE_PURGE_INTERVAL_MINUTES = int(
     os.getenv("MIGRATION_CAPTURE_PURGE_INTERVAL_MINUTES", "60")
 )
 
+# ======= Operaciones en segundo plano abandonadas ======= #
+# Horas SIN AVANCE (``updated_at`` de la fila) tras las cuales una operación ``pending``/``running``
+# (clonado, lote de clonado, collation, exportación, apply-all) se considera ABANDONADA: el
+# «reaper» la marca ``interrupted`` y ``GET /operations/active`` deja de listarla. Los workers son
+# in-process y NO durables, así que una fila sin avance durante todo este tiempo ya no tiene un hilo
+# detrás (salvo un worker vivo de ESTE proceso, que nunca se toca). Default 24 h: más que cualquier
+# fase razonable entre dos latidos y menos que la vida de un plan. `0` (o menos) DESACTIVA el reaper
+# y el filtro del endpoint.
+OPERATIONS_ABANDONED_AFTER_HOURS = int(os.getenv("OPERATIONS_ABANDONED_AFTER_HOURS", "24"))
+# Cada cuántos minutos se repite el reaper mientras el proceso vive (además de una pasada al
+# arrancar). Es una sola consulta por tipo sobre filas vivas, así que es barato. `0` = solo al
+# arrancar.
+OPERATIONS_REAPER_INTERVAL_MINUTES = int(os.getenv("OPERATIONS_REAPER_INTERVAL_MINUTES", "15"))
+
 # ======= Anti-SSRF (validación de host destino) ======= #
 # Si True (default), al registrar/editar un Server se rechazan destinos peligrosos
 # (loopback, link-local/metadata 169.254.169.254, multicast, reservados). Los rangos

@@ -62,7 +62,12 @@ def enqueue(batch_id: int, item_ids: tuple[int, ...] | None = None) -> None:
     ``item_ids`` acota el recorrido a las filas que la capa 2 autorizó al confirmar; ``None`` las
     recorre todas. El worker no re-evalúa permisos: ejecuta exactamente lo que se le encola.
     """
-    _pool.submit(_run, batch_id, item_ids)
+    _pool.submit_job(batch_id, _run, batch_id, item_ids)
+
+
+def live_ids() -> frozenset[int]:
+    """Ids de lotes con worker en cola o corriendo en este proceso (lo consulta el reaper)."""
+    return _pool.live_job_ids()
 
 
 def _run(batch_id: int, item_ids: tuple[int, ...] | None = None) -> None:

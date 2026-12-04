@@ -38,6 +38,10 @@ class InProcessJobPool:
         self._thread_name_prefix = thread_name_prefix
         self._executor: ThreadPoolExecutor | None = None
         self._executor_lock = threading.Lock()
+        # Ids de job admitidos (en cola o corriendo) en ESTE proceso. Es lo único que distingue un
+        # job con hilo detrás de una fila abandonada: la BD no lo sabe (ver abandoned_operations).
+        self._live_job_ids: set[int] = set()
+        self._live_job_ids_lock = threading.Lock()
 
     def _get_executor(self) -> ThreadPoolExecutor:
         if self._executor is None:
@@ -55,6 +59,36 @@ class InProcessJobPool:
     def submit(self, worker: Callable[..., None], *args: Any) -> Future:
         """Encola ``worker(*args)``. Propaga el error de ``submit`` (pool apagado) al caller."""
         return self._get_executor().submit(worker, *args)
+
+    def submit_job(self, job_id: int, worker: Callable[..., None], *args: Any) -> Future:
+        """
+        Como ``submit`` pero registra ``job_id`` como «vivo» desde que se admite hasta que el
+        worker termina (con éxito o con excepción). Si el ``submit`` falla, el id se retira: un
+        id fantasma blindaría para siempre a una fila abandonada contra el reaper.
+        """
+        with self._live_job_ids_lock:
+            self._live_job_ids.add(job_id)
+
+        def run_and_release(*worker_args: Any) -> None:
+            try:
+                worker(*worker_args)
+            finally:
+                self._release_job(job_id)
+
+        try:
+            return self.submit(run_and_release, *args)
+        except BaseException:
+            self._release_job(job_id)
+            raise
+
+    def _release_job(self, job_id: int) -> None:
+        with self._live_job_ids_lock:
+            self._live_job_ids.discard(job_id)
+
+    def live_job_ids(self) -> frozenset[int]:
+        """Ids con worker en cola o corriendo en ESTE proceso (no ve otros procesos/pods)."""
+        with self._live_job_ids_lock:
+            return frozenset(self._live_job_ids)
 
 
 class KeyedGuards:

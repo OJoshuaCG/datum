@@ -168,3 +168,43 @@ def test_export_enqueue_releases_the_admission_slot_when_submit_fails(monkeypatc
         export_runner.enqueue(987654)
 
     assert export_runner.inflight_count() == admitted_before
+
+
+def test_submit_job_marks_the_id_live_until_the_worker_ends():
+    pool = InProcessJobPool(max_workers=1, thread_name_prefix="test-live")
+    started = threading.Event()
+    release = threading.Event()
+
+    def worker() -> None:
+        started.set()
+        release.wait(timeout=5)
+
+    future = pool.submit_job(41, worker)
+    assert started.wait(timeout=5)
+    assert pool.live_job_ids() == frozenset({41})
+
+    release.set()
+    future.result(timeout=5)
+    assert pool.live_job_ids() == frozenset()
+    pool._executor.shutdown(wait=True)
+
+
+def test_submit_job_releases_the_id_when_the_worker_raises_or_submit_fails(monkeypatch):
+    pool = InProcessJobPool(max_workers=1, thread_name_prefix="test-live-fail")
+
+    def explode() -> None:
+        raise RuntimeError("boom")
+
+    future = pool.submit_job(7, explode)
+    with pytest.raises(RuntimeError):
+        future.result(timeout=5)
+    assert pool.live_job_ids() == frozenset()
+
+    def broken_submit(worker, *args):
+        raise RuntimeError("pool apagado")
+
+    monkeypatch.setattr(pool, "submit", broken_submit)
+    with pytest.raises(RuntimeError):
+        pool.submit_job(8, explode)
+    assert pool.live_job_ids() == frozenset()
+    pool._executor.shutdown(wait=True)

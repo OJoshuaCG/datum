@@ -3371,3 +3371,31 @@ dos consultas. No hizo falta índice nuevo: se filtra por `job_id`, que ya tiene
 
 **`meta` en el envelope.** `ApiResponse` ganó un `meta` opcional (se omite cuando es `None`, como `pagination`); `paginated(..., meta=)` lo
 rellena. Evita tocar `data[]` (contrato del frontend) y evita un segundo endpoint solo para los conteos.
+
+## Operaciones abandonadas: reaper, umbral de 24 h y por qué NADA se reanuda
+
+**Incidente.** `GET /operations/active` mostraba lotes de clonado «en cola» de hace ~90 días. Causa raíz: un lote `pending` **no está en cola**,
+es un PLAN con vencimiento (`expires_at`, `CLONE_TTL_HOURS`). `execute` lo pasa a `running` con un compare-and-set ANTES de encolar, así que un
+`pending` nunca tiene hilo detrás; el comentario del catálogo («los lotes nacen ya encolados») estaba equivocado. Un plan nunca ejecutado ni
+cancelado quedaba `pending` para siempre y el endpoint lo contaba. Los barridos de arranque cierran `running` (y `pending` solo en apply-all) y no
+corren mientras el proceso vive.
+
+**Decisión.** `app/services/abandoned_operations.py`: se cierra como `interrupted` lo `pending`/`running` cuyo `updated_at` supera
+`OPERATIONS_ABANDONED_AFTER_HOURS` (24 h) y no tiene worker vivo en ESTE proceso (`InProcessJobPool.submit_job` lleva el registro de ids). Corre al
+arrancar (después de los barridos) y cada `OPERATIONS_REAPER_INTERVAL_MINUTES`. Cada fila va con `UPDATE ... WHERE id AND <misma condición>`: si
+avanzó entre el SELECT y el UPDATE, no se pisa. El endpoint aplica la misma condición para no depender de que el reaper esté al día.
+
+**Qué NO se cierra, y por qué.** (1) Worker vivo del proceso; un clon hijo de un lote vivo (el lote lo corre en su propio hilo, no por `clone_runner`).
+(2) Un lote con algún hijo de latido reciente: puede correr en OTRO pod, que este proceso no ve; con varios pods el umbral de 24 h es la única
+protección. (3) Un plan de lote `pending` vigente: el operador aún puede confirmarlo; solo se cierra al vencer. (4) `pending` de clonado,
+exportación y collation (job): también son planes; los vencidos ya los cubre su TTL.
+
+**Reanudar: ningún tipo es legítimo** (investigado tipo por tipo). Apply-all: el plan vive en memoria del proceso muerto. Lote de clonado y
+conversión de collation: exigen confirmación humana de un conjunto cuyo fingerprint pudo cambiar. Clon y exportación: dependen de un snapshot del
+origen y de un estado parcial en el destino. Por eso se cierra y el operador decide (replanificar, «reintentar fallidas»).
+
+**Límites conocidos.** Una exportación cerrada puede dejar su `.part` hasta el próximo `sweep_orphans` (solo corre al arrancar, a propósito: ver
+`_purge_export_artifacts_periodically`). Un job de collation admitido a un lote en curso solo lo cierra el barrido de arranque.
+
+**No simplificar:** quitar la guarda del latido de los hijos o el registro de ids vivos convierte al reaper en un verdugo de operaciones sanas.
+

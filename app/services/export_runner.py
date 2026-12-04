@@ -82,13 +82,18 @@ def enqueue(job_id: int) -> None:
     with _inflight_lock:
         _inflight.add(job_id)
     try:
-        _pool.submit(_run, job_id)
+        _pool.submit_job(job_id, _run, job_id)
     except BaseException:
         # Si el submit falla, el job NO quedó admitido: dejarlo contado inflaría el techo
         # para siempre y terminaría rechazando exportaciones legítimas.
         with _inflight_lock:
             _inflight.discard(job_id)
         raise
+
+
+def live_ids() -> frozenset[int]:
+    """Ids de exportaciones con worker en cola o corriendo en este proceso (lo consulta el reaper)."""
+    return _pool.live_job_ids()
 
 
 def _run(job_id: int) -> None:

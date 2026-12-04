@@ -2143,9 +2143,20 @@ su propio job dentro de la página y se perdía al navegar o hacer scroll.
   `stalled`, `cancel_requested`, `created_by_username` (si el tipo lo guarda) y el destino
   (`model_id`/`model_name`, `server_id`/`database_name`, origen y destino de un clonado, `target_version`,
   `batch_id`). **Solo estado**: nunca `confirm_token`, `results`, `error` ni SQL.
-- **Qué cuenta como «en curso»:** `pending` y `running` en apply-all y lotes de clonado (nacen ya
-  encolados); **solo `running`** en clonado, exportación y collation, porque ahí `pending` es TAMBIÉN el
-  plan recién creado y sin ejecutar, y no hay columna que los distinga.
+- **Qué cuenta como «en curso»:** `pending` y `running` en apply-all y lotes de clonado; **solo
+  `running`** en clonado, exportación y collation, porque ahí `pending` es TAMBIÉN el plan recién creado
+  y sin ejecutar, y no hay columna que los distinga. (Un lote `pending` es en realidad un **plan** que el
+  operador aún puede confirmar —`execute` lo pasa a `running` antes de encolar—; se lista mientras no
+  supere el umbral de abandono.)
+- **Abandonadas:** una operación `pending`/`running` sin avance (`last_progress_at`) durante más de
+  `OPERATIONS_ABANDONED_AFTER_HOURS` (default **24**; `0` lo desactiva) **no se lista**, haya corrido o no
+  el reaper, salvo que tenga un worker vivo en este proceso. El umbral es estricto (exactamente 24 h aún
+  se lista). El **reaper** las marca `status = "interrupted"` con `error` «Operación abandonada: sin avance
+  durante más de N h…» al arrancar el gateway y cada `OPERATIONS_REAPER_INTERVAL_MINUTES` (default 15; `0`
+  = solo al arrancar). Nunca toca un worker vivo, un clon hijo de un lote vivo, un lote con hijos de
+  latido reciente ni un **plan** de lote `pending` aún vigente (solo cuando `expires_at` venció). No hay
+  campo ni endpoint nuevo: el cliente ve desaparecer la fila de la barra y, en el detalle de la operación,
+  `status = interrupted`. Nada se reanuda solo: relanzar es una decisión del operador.
 - **`stalled`:** `updated_at` sin cambios hace más de 10 minutos («posiblemente colgada»). Es un aviso: no
   cierra ni cancela nada.
 - **Lotes de clonado:** el lote es el agrupador (`done` = hijos terminados, `total`) y sus jobs hijos **no**

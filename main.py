@@ -10,6 +10,7 @@ from app.core.environments import (
     EXPORT_PURGE_INTERVAL_MINUTES,
     MIGRATION_CAPTURE_PURGE_INTERVAL_MINUTES,
     MIGRATION_CAPTURE_TTL_HOURS,
+    OPERATIONS_REAPER_INTERVAL_MINUTES,
     SESSION_PURGE_INTERVAL_MINUTES,
     SESSION_RETENTION_DAYS,
 )
@@ -111,6 +112,28 @@ async def _purge_export_artifacts_periodically(interval_seconds: int) -> None:
             )
 
 
+async def _reap_abandoned_operations_periodically(interval_seconds: int) -> None:
+    """
+    Repite el reaper de operaciones abandonadas mientras el proceso viva.
+
+    MISMA plantilla que las purgas de arriba: el barrido de arranque solo cierra lo que quedó
+    colgado al reiniciar, y un gateway que corre semanas acumula abandonos en el medio. Duerme
+    primero (la pasada de arranque ya corrió). ``reap_abandoned_count`` es I/O SÍNCRONO, por eso
+    va a un hilo, y ya traga sus propios errores. Nunca toca una operación con worker vivo en
+    este proceso (ver ``app/services/abandoned_operations.py``).
+    """
+    from app.services import abandoned_operations
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await asyncio.to_thread(abandoned_operations.reap_abandoned_count)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 — el reaper no puede tumbar el proceso
+            logger.warning("Falló una pasada del reaper de operaciones abandonadas", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Arranque: sembrar el administrador único y los catálogos (privilegios,
@@ -156,6 +179,12 @@ async def lifespan(app: FastAPI):
     collation_conversion_runner.sweep_interrupted()
     export_runner.sweep_interrupted()
     migration_apply_job_runner.sweep_interrupted()
+    # Después de los barridos de arriba (que cierran lo que un reinicio dejó 'running'): esta
+    # pasada cierra lo que, sin ser de ESTE proceso, lleva más del umbral sin avance (p. ej.
+    # lotes 'pending' vencidos). No lanza.
+    from app.services import abandoned_operations
+
+    abandoned_operations.reap_abandoned_count()
     # Capacidades puntuales: las solicitudes pendientes vencidas pasan a 'expired' (D6). Es solo
     # prolijidad —una pendiente nunca surte efecto—, así que un fallo (p. ej. la tabla todavía
     # no migrada) NO puede impedir el arranque.
@@ -227,6 +256,12 @@ async def lifespan(app: FastAPI):
             _purge_export_artifacts_periodically(EXPORT_PURGE_INTERVAL_MINUTES * 60),
             name="export-artifact-purge",
         )
+    reaper_task: asyncio.Task | None = None
+    if OPERATIONS_REAPER_INTERVAL_MINUTES > 0:
+        reaper_task = asyncio.create_task(
+            _reap_abandoned_operations_periodically(OPERATIONS_REAPER_INTERVAL_MINUTES * 60),
+            name="abandoned-operations-reaper",
+        )
     try:
         yield
     finally:
@@ -237,7 +272,7 @@ async def lifespan(app: FastAPI):
         #
         # Cancelar la tarea periódica y ESPERARLA: sin el await, el intérprete cierra el loop
         # con la tarea todavía pendiente.
-        for task in (purge_task, export_purge_task, session_purge_task):
+        for task in (purge_task, export_purge_task, session_purge_task, reaper_task):
             if task is not None:
                 task.cancel()
                 with suppress(asyncio.CancelledError):

@@ -47,7 +47,12 @@ def target_guard(target_ref: str) -> threading.Lock:
 
 def enqueue(job_id: int) -> None:
     """Encola la ejecución del job en el pool de hilos."""
-    _pool.submit(_run, job_id)
+    _pool.submit_job(job_id, _run, job_id)
+
+
+def live_ids() -> frozenset[int]:
+    """Ids de clones con worker en cola o corriendo en este proceso (lo consulta el reaper)."""
+    return _pool.live_job_ids()
 
 
 def _run(job_id: int) -> None:
