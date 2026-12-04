@@ -94,6 +94,27 @@ GATEWAY_TABLE_PREFIXES: tuple[str, ...] = (
 EXPORTABLE_INTERNAL_PREFIXES: tuple[str, ...] = ("_datum_migrations",)
 
 
+#: Prefijo de los ÍNDICES que el gateway crea por su cuenta (hoy: ``_gw_autoinc_{columna}``, la
+#: KEY de apoyo que exige InnoDB cuando el AUTO_INCREMENT no encabeza la PK).
+#:
+#: No son esquema del usuario: el gateway los vuelve a generar al crear la tabla destino. Si el
+#: origen ya trae uno (resto de una restauración o de un clon previo), copiarlo hace que el
+#: destino intente crearlo dos veces y falle con ``1061 Duplicate key name``. Se mantiene
+#: ``_gw_`` para siempre por la misma razón que en ``GATEWAY_TABLE_PREFIXES``: bases ya clonadas
+#: conservan el nombre.
+GATEWAY_INDEX_PREFIX = "_gw_"
+
+#: Nombre de la KEY de apoyo del autoincrement, sin la columna (``..._id``).
+GATEWAY_AUTOINCREMENT_KEY_PREFIX = f"{GATEWAY_INDEX_PREFIX}autoinc_"
+
+
+def is_gateway_internal_index(name: str | None) -> bool:
+    """¿Este índice lo creó el gateway (y por tanto no es del usuario ni debe copiarse)?"""
+    if not name:
+        return False
+    return name.lower().startswith(GATEWAY_INDEX_PREFIX)
+
+
 def is_gateway_internal_table(name: str) -> bool:
     """¿Esta tabla es contabilidad INTERNA del gateway (no del esquema del usuario)?"""
     if not name:

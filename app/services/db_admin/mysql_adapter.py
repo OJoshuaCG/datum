@@ -53,6 +53,7 @@ from app.services.db_admin.definition_redaction import (
     URI_USERINFO_PASSWORD_RE,
 )
 from app.services.db_admin.identifiers import (
+    GATEWAY_AUTOINCREMENT_KEY_PREFIX,
     exclude_gateway_internal_tables,
     quote_identifier,
     quote_string_literal,
@@ -2952,7 +2953,7 @@ class MySQLAdapter(ServerAdapter):
                 uc.columns and uc.columns[0] == auto_col for uc in tbl.unique_constraints
             )
             if not leads_pk and not leads_unique:
-                key_name = self._q(f"_gw_autoinc_{auto_col}"[:64], "indice")
+                key_name = self._q(f"{GATEWAY_AUTOINCREMENT_KEY_PREFIX}{auto_col}"[:64], "indice")
                 lines.append(f"KEY {key_name} ({self._q(auto_col, 'columna')})")
         body = ",\n  ".join(lines)
         sql = f"CREATE TABLE {self._q(tbl.table, 'tabla')} (\n  {body}\n)"

@@ -72,6 +72,7 @@ from app.services.db_admin.dtos import (
 )
 from app.services.db_admin.identifiers import (
     exclude_gateway_internal_tables,
+    is_gateway_internal_index,
     is_gateway_internal_table,
     quote_identifier,
     validate_identifier,
@@ -1286,7 +1287,15 @@ class ServerAdapter(ABC):
             )
             for fk in fks_raw
         ]
-        indexes = [self._index_from_raw(ix) for ix in idx_raw]
+        # Los índices del propio gateway (``_gw_autoinc_*``) no son esquema del usuario: el
+        # renderer del CREATE TABLE los vuelve a emitir cuando hacen falta. Dejarlos pasar
+        # hacía que el clon los creara dos veces (1061 Duplicate key name) y que el diff
+        # propusiera DROP/CREATE de un índice que el gateway mismo puso.
+        indexes = [
+            self._index_from_raw(ix)
+            for ix in idx_raw
+            if not is_gateway_internal_index(ix.get("name"))
+        ]
         check_constraints = [
             CheckConstraintInfo(name=ck.get("name"), sqltext=str(ck.get("sqltext") or ""))
             for ck in checks_raw
