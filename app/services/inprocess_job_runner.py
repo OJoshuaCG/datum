@@ -38,9 +38,10 @@ class InProcessJobPool:
         self._thread_name_prefix = thread_name_prefix
         self._executor: ThreadPoolExecutor | None = None
         self._executor_lock = threading.Lock()
-        # Ids de job admitidos (en cola o corriendo) en ESTE proceso. Es lo único que distingue un
+        # Ids de job admitidos (en cola o corriendo) en ESTE proceso, con cuántas admisiones siguen
+        # abiertas: el mismo id puede encolarse dos veces y la primera en terminar no lo da por muerto. Es lo único que distingue un
         # job con hilo detrás de una fila abandonada: la BD no lo sabe (ver abandoned_operations).
-        self._live_job_ids: set[int] = set()
+        self._live_job_ids: dict[int, int] = {}
         self._live_job_ids_lock = threading.Lock()
 
     def _get_executor(self) -> ThreadPoolExecutor:
@@ -67,7 +68,7 @@ class InProcessJobPool:
         id fantasma blindaría para siempre a una fila abandonada contra el reaper.
         """
         with self._live_job_ids_lock:
-            self._live_job_ids.add(job_id)
+            self._live_job_ids[job_id] = self._live_job_ids.get(job_id, 0) + 1
 
         def run_and_release(*worker_args: Any) -> None:
             try:
@@ -83,12 +84,16 @@ class InProcessJobPool:
 
     def _release_job(self, job_id: int) -> None:
         with self._live_job_ids_lock:
-            self._live_job_ids.discard(job_id)
+            remaining_admissions = self._live_job_ids.get(job_id, 0) - 1
+            if remaining_admissions > 0:
+                self._live_job_ids[job_id] = remaining_admissions
+            else:
+                self._live_job_ids.pop(job_id, None)
 
     def live_job_ids(self) -> frozenset[int]:
         """Ids con worker en cola o corriendo en ESTE proceso (no ve otros procesos/pods)."""
         with self._live_job_ids_lock:
-            return frozenset(self._live_job_ids)
+            return frozenset(self._live_job_ids.keys())
 
 
 class KeyedGuards:

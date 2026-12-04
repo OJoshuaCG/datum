@@ -92,6 +92,7 @@ class _KindSpec:
     live_ids: Callable[[], frozenset[int]]
 
 
+#: ORDEN SIGNIFICATIVO: ``clone_batch`` va antes que ``clone`` (ver ``reap_abandoned``).
 _SPECS: tuple[_KindSpec, ...] = (
     _KindSpec(
         kind=catalog.KIND_APPLY_ALL,
@@ -273,7 +274,7 @@ def reap_abandoned(now: datetime | None = None) -> dict[str, list[int]]:
     Marca ``interrupted`` las operaciones abandonadas y devuelve los ids cerrados por tipo.
 
     Una transacción por fila: una que falle no deshace las demás. Loguea cuántas y cuáles
-    (solo ids internos, nada personal). El orden respeta el del arranque: clones antes que lotes.
+    (solo ids internos, nada personal). Lotes antes que sus clones hijos (ver el comentario del bucle).
     """
     now = now or _utcnow()
     cutoff = abandoned_cutoff(now)
@@ -283,13 +284,10 @@ def reap_abandoned(now: datetime | None = None) -> dict[str, list[int]]:
     session = Database().get_declarative_base_session()
     try:
         candidates = find_abandoned(session, now)
-        for spec in (
-            _spec_for(catalog.KIND_CLONE),
-            _spec_for(catalog.KIND_CLONE_BATCH),
-            _spec_for(catalog.KIND_APPLY_ALL),
-            _spec_for(catalog.KIND_EXPORT),
-            _spec_for(catalog.KIND_COLLATION),
-        ):
+        # El orden de ``_SPECS`` importa: lotes ANTES que clones. Cerrar un clon hijo bumpea su
+        # ``updated_at`` (``onupdate``) y el lote, al ver un hijo «reciente», creería que corre en
+        # otro proceso y no se cerraría en la misma pasada.
+        for spec in _SPECS:
             for row_id in candidates[spec.kind]:
                 if _reap_one(session, spec, row_id, now, cutoff):
                     reaped[spec.kind].append(row_id)

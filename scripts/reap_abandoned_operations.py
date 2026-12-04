@@ -19,7 +19,7 @@ Uso (desde la raíz del repo):
 
 import argparse
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -45,7 +45,7 @@ MODEL_BY_KIND = {
 
 def build_report(session, now: datetime | None = None) -> list[dict]:
     """Una fila por operación que se cerraría: tipo, id, estado, último avance y horas sin avance."""
-    now = now or abandoned_operations._utcnow()
+    now = now or datetime.now(UTC).replace(tzinfo=None)
     report: list[dict] = []
     candidates = abandoned_operations.find_abandoned(session, now)
     for kind, ids in candidates.items():

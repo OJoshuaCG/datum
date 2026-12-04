@@ -208,3 +208,21 @@ def test_submit_job_releases_the_id_when_the_worker_raises_or_submit_fails(monke
         pool.submit_job(8, explode)
     assert pool.live_job_ids() == frozenset()
     pool._executor.shutdown(wait=True)
+
+
+def test_submit_job_keeps_the_id_live_while_a_second_admission_of_it_is_open():
+    pool = InProcessJobPool(max_workers=2, thread_name_prefix="test-live-twice")
+    release_first = threading.Event()
+    release_second = threading.Event()
+
+    first = pool.submit_job(5, lambda: release_first.wait(timeout=5))
+    second = pool.submit_job(5, lambda: release_second.wait(timeout=5))
+
+    release_first.set()
+    first.result(timeout=5)
+    assert pool.live_job_ids() == frozenset({5})
+
+    release_second.set()
+    second.result(timeout=5)
+    assert pool.live_job_ids() == frozenset()
+    pool._executor.shutdown(wait=True)

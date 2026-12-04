@@ -121,8 +121,8 @@ def _fresh_schema(client):
 
 @pytest.fixture
 def no_live_workers(monkeypatch):
-    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", set())
-    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", set())
+    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {})
+    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", {})
 
 
 # --------------------------------------------------------------------------- #
@@ -255,8 +255,8 @@ def test_un_worker_vivo_en_este_proceso_nunca_se_cierra(monkeypatch):
     (dead_job,) = _commit(_clone("running", "otro"))
     for job_id in (live_job, dead_job):
         _set_updated_at(CloneJob, job_id, PAST)
-    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {live_job})
-    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", set())
+    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {live_job: 1})
+    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", {})
 
     reaped = reaper.reap_abandoned(NOW)
 
@@ -270,8 +270,8 @@ def test_el_clon_hijo_de_un_lote_vivo_cuenta_como_vivo(monkeypatch):
     _link_child(batch_id, child_id)
     _set_updated_at(CloneBatch, batch_id, PAST)
     _set_updated_at(CloneJob, child_id, PAST)
-    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", set())
-    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", {batch_id})
+    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {})
+    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", {batch_id: 1})
 
     reaped = reaper.reap_abandoned(NOW)
 
@@ -348,8 +348,8 @@ def test_el_endpoint_omite_lo_abandonado_aunque_el_reaper_no_haya_corrido(admin_
 def test_el_endpoint_sigue_listando_un_worker_vivo_aunque_su_latido_sea_viejo(admin_client, monkeypatch):
     (live_job,) = _commit(_clone("running"))
     _set_updated_at(CloneJob, live_job, datetime.utcnow() - THRESHOLD - timedelta(hours=5))
-    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {live_job})
-    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", set())
+    monkeypatch.setattr(clone_runner._pool, "_live_job_ids", {live_job: 1})
+    monkeypatch.setattr(clone_batch_runner._pool, "_live_job_ids", {})
 
     assert _active_ids(admin_client, "clone") == [live_job]
 
@@ -390,3 +390,16 @@ def test_el_script_lista_lo_que_cerraria_y_no_modifica_nada(no_live_workers):
     assert [(e["kind"], e["id"], e["status"]) for e in report] == [("apply_all", job, "running")]
     assert report[0]["hours_without_progress"] == float(catalog.ABANDONED_AFTER_HOURS + 2)
     assert _row(MigrationApplyJob, job).status == "running"
+
+
+def test_un_lote_y_su_clon_hijo_abandonados_se_cierran_en_la_misma_pasada(no_live_workers):
+    (batch_id,) = _commit(_batch("running"))
+    (child_id,) = _commit(_clone("running"))
+    _link_child(batch_id, child_id)
+    _set_updated_at(CloneBatch, batch_id, PAST)
+    _set_updated_at(CloneJob, child_id, PAST)
+
+    reaped = reaper.reap_abandoned(NOW)
+
+    assert reaped[catalog.KIND_CLONE_BATCH] == [batch_id]
+    assert reaped[catalog.KIND_CLONE] == [child_id]
