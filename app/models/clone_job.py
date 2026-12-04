@@ -71,6 +71,22 @@ CLONE_ITEM_APPLIED = "applied"
 CLONE_ITEM_FAILED = "failed"
 CLONE_ITEM_SKIPPED = "skipped"
 
+#: Vocabularios CERRADOS que aceptan los filtros de ``GET /database-clones/{id}/items``. Un valor
+#: fuera de estas listas es 422 ``clone.invalid_item_filter``, no una lista vacía: un typo del
+#: cliente (``fail`` por ``failed``) se vería como «sin errores», que es la peor lectura posible.
+CLONE_ITEM_STATUSES = (
+    CLONE_ITEM_PENDING,
+    CLONE_ITEM_APPLIED,
+    CLONE_ITEM_FAILED,
+    CLONE_ITEM_SKIPPED,
+)
+CLONE_ITEM_KINDS = (
+    CLONE_ITEM_CLEAN,
+    CLONE_ITEM_STRUCTURE,
+    CLONE_ITEM_DATA,
+    CLONE_ITEM_ADOPT,
+)
+
 # El DDL renderizado puede ser grande; LONGTEXT en MySQL/MariaDB, TEXT en PG/SQLite.
 _SQL_TEXT = Text().with_variant(LONGTEXT(), "mysql", "mariadb")
 

@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_, text
+from sqlalchemy import func, or_, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import defer
 
@@ -57,7 +57,10 @@ from app.models.clone_job import (
     CLONE_ITEM_CLEAN,
     CLONE_ITEM_DATA,
     CLONE_ITEM_FAILED,
+    CLONE_ITEM_KINDS,
+    CLONE_ITEM_PENDING,
     CLONE_ITEM_SKIPPED,
+    CLONE_ITEM_STATUSES,
     CLONE_ITEM_STRUCTURE,
     CLONE_STATUS_CANCELED,
     CLONE_STATUS_FAILED,
@@ -2038,14 +2041,78 @@ class CloneController:
         finally:
             session.close()
 
-    def list_items(self, job_id: int, *, limit: int, offset: int) -> tuple[list[dict], int]:
+    @staticmethod
+    def _validate_item_filter(filter_name: str, value: str | None, allowed: tuple[str, ...]) -> None:
+        """422 con código estable si ``value`` no está en el vocabulario cerrado (``None`` = sin filtro)."""
+        if value is None or value in allowed:
+            return
+        raise AppHttpException(
+            message=f"El filtro '{filter_name}' no admite el valor indicado.",
+            status_code=422,
+            context={"filter": filter_name, "value": value},
+            public_context={
+                "code": cspec.CODE_INVALID_ITEM_FILTER,
+                "filter": filter_name,
+                "allowed": list(allowed),
+            },
+        )
+
+    def list_items(
+        self,
+        job_id: int,
+        *,
+        limit: int,
+        offset: int,
+        status: str | None = None,
+        kind: str | None = None,
+    ) -> tuple[list[dict], int, dict[str, int]]:
+        """
+        Pasos del job, filtrables por ``status`` y ``kind``, y el conteo por estado.
+
+        Devuelve ``(página, total, status_counts)``. ``status_counts`` sale de UNA consulta
+        agregada (``GROUP BY`` del estado) en vez de un ``COUNT`` por estado, y de ella se deriva
+        también ``total``: así una página cuesta dos consultas, no tres ni cinco. Respeta el
+        filtro ``kind`` pero NUNCA el de ``status``: son las cifras de las pestañas «con error /
+        aplicados / …», que tienen que seguir mostrando todos los estados mientras se mira uno.
+
+        Un paso sin estado (``NULL``: aún no ejecutado) cuenta como ``pending``, igual que en el
+        filtro; el modelo dice que ambos significan lo mismo.
+        """
+        self._validate_item_filter("status", status, CLONE_ITEM_STATUSES)
+        self._validate_item_filter("kind", kind, CLONE_ITEM_KINDS)
         session = self._session()
         try:
             self._job_or_404(session, job_id)
-            q = session.query(CloneJobItem).filter(CloneJobItem.job_id == job_id)
-            total = q.count()
-            rows = q.order_by(CloneJobItem.seq.asc()).limit(limit).offset(offset).all()
-            return [self._serialize_item(r) for r in rows], total
+            items_of_job = session.query(CloneJobItem).filter(CloneJobItem.job_id == job_id)
+            if kind is not None:
+                items_of_job = items_of_job.filter(CloneJobItem.kind == kind)
+
+            effective_status = func.coalesce(CloneJobItem.status, CLONE_ITEM_PENDING)
+            grouped_rows = (
+                items_of_job.with_entities(effective_status, func.count(CloneJobItem.id))
+                .group_by(effective_status)
+                .all()
+            )
+            status_counts = {known_status: 0 for known_status in CLONE_ITEM_STATUSES}
+            for status_value, item_count in grouped_rows:
+                status_counts[status_value] = item_count
+
+            page_query = items_of_job
+            if status is None:
+                total = sum(status_counts.values())
+            else:
+                total = status_counts[status]
+                if status == CLONE_ITEM_PENDING:
+                    page_query = page_query.filter(
+                        or_(
+                            CloneJobItem.status.is_(None),
+                            CloneJobItem.status == CLONE_ITEM_PENDING,
+                        )
+                    )
+                else:
+                    page_query = page_query.filter(CloneJobItem.status == status)
+            rows = page_query.order_by(CloneJobItem.seq.asc()).limit(limit).offset(offset).all()
+            return [self._serialize_item(r) for r in rows], total, status_counts
         finally:
             session.close()
 

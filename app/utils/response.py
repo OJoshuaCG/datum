@@ -25,6 +25,8 @@ class ApiResponse(BaseModel, Generic[T]):
         data:       Payload de la respuesta. Ausente en respuestas sin contenido.
         message:    Mensaje para el usuario final. Ausente si no se proporciona.
         pagination: Metadata de paginación. Solo presente en respuestas paginadas.
+        meta:       Agregados que acompañan a la lista (p. ej. conteo por estado). Ausente salvo
+                    que el endpoint lo documente; nunca reemplaza ni renombra campos de ``data``.
 
     Los campos con valor None se excluyen automáticamente del JSON de salida,
     por lo que 'pagination' nunca aparece en respuestas no paginadas y 'message'
@@ -59,6 +61,7 @@ class ApiResponse(BaseModel, Generic[T]):
     data: T | None = None
     message: str | None = None
     pagination: PaginationMeta | None = None
+    meta: dict[str, Any] | None = None
 
     @model_serializer(mode="wrap")
     def _exclude_none(self, handler) -> dict[str, Any]:
@@ -95,6 +98,7 @@ def paginated(
     total: int,
     pagination: PaginationParams,
     message: str | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> ApiResponse:
     """
     Respuesta paginada estándar. 'data' y 'pagination' van al mismo nivel.
@@ -104,6 +108,7 @@ def paginated(
         total:      Total de registros en BD (resultado de COUNT).
         pagination: Instancia de PaginationParams obtenida via Depends.
         message:    Mensaje opcional para el usuario final.
+        meta:       Agregados opcionales de la lista completa (no de la página).
 
     Ejemplo:
         from app.utils.pagination import PaginationDep
@@ -129,6 +134,7 @@ def paginated(
     return ApiResponse(
         data=data,
         message=message,
+        meta=meta,
         pagination=PaginationMeta(
             page=pagination.page,
             size=pagination.size,

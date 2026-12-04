@@ -196,11 +196,43 @@ def execute_clone(request: Request, actor: ClonesExecuteJob, job_id: int, payloa
 
 
 @router.get("/{job_id}/items", response_model=ApiResponse[list[CloneItemOut]])
-def list_clone_items(actor: ClonesRead, job_id: int, pagination: PaginationDep):
-    items, total = CloneController().list_items(
-        job_id, limit=pagination.size, offset=pagination.offset
+def list_clone_items(
+    actor: ClonesRead,
+    job_id: int,
+    pagination: PaginationDep,
+    status: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Filtra por estado del paso: pending | applied | failed | skipped. "
+                "``pending`` incluye los pasos aún sin estado. Otro valor: 422 ``clone.invalid_item_filter``."
+            )
+        ),
+    ] = None,
+    kind: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Filtra por tipo de paso (la fase del pipeline): clean | structure | data | adopt. "
+                "Otro valor: 422 ``clone.invalid_item_filter``."
+            )
+        ),
+    ] = None,
+):
+    """
+    Pasos del job, paginados, con filtros opcionales ``status`` y ``kind`` (combinables).
+
+    ``meta.status_counts`` trae el conteo por estado (``pending``/``applied``/``failed``/``skipped``,
+    siempre las cuatro claves) de TODO el job —respetando ``kind`` pero no ``status``—, calculado
+    con una sola consulta agregada. ``pagination.total`` refleja los filtros. Sin filtros el
+    comportamiento es el de siempre, más ``meta``.
+    """
+    items, total, status_counts = CloneController().list_items(
+        job_id, limit=pagination.size, offset=pagination.offset, status=status, kind=kind
     )
-    return paginated(items, total=total, pagination=pagination)
+    return paginated(
+        items, total=total, pagination=pagination, meta={"status_counts": status_counts}
+    )
 
 
 @router.post("/{job_id}/cancel", response_model=ApiResponse[CloneSummaryOut])

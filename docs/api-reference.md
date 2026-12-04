@@ -2108,6 +2108,25 @@ transaccional y un intento previo pudo ejecutar más sentencias de las que alcan
 checkpoint. Cobertura ampliada de la verificación: `MODIFY COLUMN` con cualquier tipo reconocible (una
 sola acción) y `ADD [UNIQUE] INDEX|KEY`.
 
+#### Detalle de un clon — `GET /api/v1/database-clones/{id}/items`
+
+Pasos del job (limpieza → estructura → datos → adopción), paginados (`page`, `size`) y ordenados por `seq`.
+Requiere `clones.read`. Los filtros son **opcionales y combinables**; sin ellos la respuesta es la de siempre
+(todos los pasos), más `meta`.
+
+| Query | Valores | Efecto |
+|---|---|---|
+| `status` | `pending` · `applied` · `failed` · `skipped` | Solo los pasos con ese estado. `pending` incluye también los pasos aún sin estado (`status: null`, «no ejecutado»). |
+| `kind` | `clean` · `structure` · `data` · `adopt` | Solo los pasos de esa fase del pipeline (es el campo `kind` de cada paso). |
+
+- **Valor fuera de la lista:** `422` con `public_context.code = "clone.invalid_item_filter"`, `public_context.filter`
+  (`"status"` o `"kind"`) y `public_context.allowed` (los valores válidos). No devuelve una lista vacía.
+- **`pagination.total`** refleja los filtros. Una página fuera de rango devuelve `data: []` con `meta` intacto.
+- **`meta.status_counts`** (campo nuevo, aditivo): `{ "pending": n, "applied": n, "failed": n, "skipped": n }`, siempre las
+  cuatro claves. Cuenta los pasos del job completo, **respetando `kind` pero no `status`**: sirve para los números de las
+  pestañas («Con error (3)») mientras se mira un solo estado. Sale de una única consulta agregada.
+- No cambia ningún campo existente de `data[]`. `404` si el job no existe (también con filtros válidos).
+
 #### Operaciones en curso — `GET /api/v1/operations/active`
 
 Alimenta la **barra de actividad global** de la SPA: junta en una sola consulta las operaciones en segundo

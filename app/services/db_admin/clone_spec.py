@@ -74,6 +74,9 @@ CODE_TARGET_NOT_FOUND = "clone.target_not_found"
 CODE_TARGET_ALREADY_EXISTS = "clone.target_already_exists"
 CODE_SAME_DATABASE = "clone.same_database"
 CODE_ROW_COUNT_MISMATCH = "clone.row_count_mismatch"
+# ``status``/``kind`` de ``GET /database-clones/{id}/items`` fuera del vocabulario cerrado. 422;
+# ``public_context.allowed`` lista los valores válidos.
+CODE_INVALID_ITEM_FILTER = "clone.invalid_item_filter"
 
 # ---- Lote (clonar N bases de un servidor a otro) ------------------------------------- #
 # Comparten el namespace ``clone.*`` a propósito: el lote no es otro módulo, es la

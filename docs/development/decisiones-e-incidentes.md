@@ -3352,3 +3352,22 @@ Sin filas afectadas → 409 `data_access.already_resolved`, sin auditar ni tocar
 también para emergencias) y la bandeja dejó de usarlo como «rechazar». Mismos permisos (`data.read` en el entorno + step-up) y misma auditoría de cierre.
 
 **No simplificar:** unificar `reject` y `DELETE` en uno solo reabre el incidente; el `DELETE` DEBE seguir cerrando un acceso abierto.
+
+## Filtros del detalle de clon: en el servidor, vocabulario cerrado y los conteos de UNA sola consulta
+
+**Por qué en el servidor.** El detalle de un clon grande son miles de pasos paginados; filtrar «los que fallaron» en el cliente solo ve la
+página cargada y miente por omisión. `GET /database-clones/{id}/items` acepta `status` y `kind` (la fase: `clean|structure|data|adopt`).
+
+**Un valor desconocido es 422, no una lista vacía.** Con `fail` en vez de `failed` una lista vacía se lee como «sin errores», la peor
+respuesta posible para un operador que está investigando un clon. El vocabulario sale de `CLONE_ITEM_STATUSES`/`CLONE_ITEM_KINDS`
+(`app/models/clone_job.py`) y el código estable es `clone.invalid_item_filter`.
+
+**`pending` incluye `NULL`.** El modelo documenta `NULL` como «aún no ejecutado»; el conteo hace `COALESCE(status, 'pending')` y el filtro
+acepta ambos, para que filtro y conteo nunca discrepen.
+
+**Los conteos respetan `kind` pero NO `status`, y de ellos sale `total`.** Son las cifras de las pestañas: si cambiaran al elegir una, las
+otras se pondrían en cero. Una sola consulta `GROUP BY` da los cuatro conteos y el `total` (suma, o el del estado filtrado): una página cuesta
+dos consultas. No hizo falta índice nuevo: se filtra por `job_id`, que ya tiene el suyo, y un job tiene como mucho miles de pasos.
+
+**`meta` en el envelope.** `ApiResponse` ganó un `meta` opcional (se omite cuando es `None`, como `pagination`); `paginated(..., meta=)` lo
+rellena. Evita tocar `data[]` (contrato del frontend) y evita un segundo endpoint solo para los conteos.

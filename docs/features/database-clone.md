@@ -40,7 +40,9 @@ fuente de verdad; el cliente confirma con `confirm_token` + `confirm_target_name
 6. **`GET /database-clones/{id}`** — resumen + estado (`pending`→`running`→`succeeded`/`failed`/
    `interrupted`/`canceled`) + `phase` + `progress` (para polling).
 7. **`GET /database-clones/{id}/items`** — pasos ejecutados (limpieza/estructura/datos/adopt)
-   con su resultado por ítem. **`POST /database-clones/{id}/cancel`** — cancelación cooperativa.
+   con su resultado por ítem. Filtros opcionales `status` (`pending|applied|failed|skipped`) y `kind`
+   (`clean|structure|data|adopt`) en el servidor, y `meta.status_counts` con el conteo por estado
+   (contrato en `api-reference.md`, «Detalle de un clon»). **`POST /database-clones/{id}/cancel`** — cancelación cooperativa.
 
 ## Opciones del plan
 
