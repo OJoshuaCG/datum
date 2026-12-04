@@ -6790,6 +6790,50 @@ propio opt-in — y ahí está el problema del §9 de este documento.
 
 ---
 
+## 26. Bandeja «Pendientes» (`/pending-approvals`)
+
+Un solo lugar para lo que hoy espera aprobación, con contador para el menú. **Solo lectura**: aprobar y rechazar se
+hace con los endpoints que cada ítem indica en `actions` (mismos permisos, step-up, auditoría y compare-and-set).
+Diseño y hallazgos en [`plans/15-bandeja-de-pendientes.md`](plans/15-bandeja-de-pendientes.md).
+
+Requieren solo sesión (`self.read`); **cada tipo aparece únicamente si la persona tiene la capacidad que exige su
+endpoint de aprobar**, y un token (máquina) no ve nada.
+
+| Tipo (`type`) | Lo ve quien tiene | Aprobar | Rechazar |
+|---|---|---|---|
+| `destructive_migration` | `blueprints.approve_destructive` + `blueprints.read`, y capa 2 sobre el blueprint | `POST /database-models/{model_id}/migrations/{version}/destructive-approvals` | no existe (solo revocar lo aprobado) |
+| `access_elevation` | `access.admin` | `POST /access-requests/{id}/approve` | `POST /access-requests/{id}/reject` |
+| `capability_grant` | `access.admin` | `POST /capability-grants/{id}/approve` | `POST /capability-grants/{id}/reject` |
+| `data_access` | `data.read` en la base | `POST /managed-databases/{id}/data-access/approve` | `DELETE /managed-databases/{id}/data-access` |
+
+Un job de clonado, colación o exportación en `pending` **no** es una aprobación (es un plan que se ejecuta con
+`confirm_token`) y no aparece. Una versión sin SQL destructivo (p. ej. un `SELECT`) tampoco: no tiene nada que aprobar.
+
+### 26.1 Endpoints
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| GET | `/pending-approvals?type=&page=&size=` | `ApiResponse[list[PendingApprovalOut]]` paginada, más recientes primero |
+| GET | `/pending-approvals/count` | `{total, by_type, types_visible}`; `types_visible` distingue «nada pendiente» de «no lo ves» |
+| GET | `/pending-approvals/destructive-migrations/{migration_id}` | `DestructiveMigrationDetailOut`: SQL, motivos por motor, bases afectadas y `sql_hash` |
+
+`PendingApprovalOut`: `key` (`<type>:<id>`), `type`, `title`, `summary`, `requested_by`, `created_at`, `expires_at`,
+`can_decide`, `blocked_reason`, `reinforced_confirmation`, `detail_path`, `actions.{approve,reject}` y `detail`.
+Cada acción trae `method`, `path`, `body_template` (los `null` los completa la persona; el resto se envía tal cual) y
+`requires_step_up`.
+
+### 26.2 Migraciones destructivas: hay que abrir el detalle antes de aprobar
+
+El ítem de lista trae `detail_path` y `actions` en `null`. El **detalle** devuelve el SQL fuente y su `sql_hash`, y su
+`actions.approve.body_template` ya lleva `expected_sql_hash`. Enviarlo tal cual ata la aprobación al SQL que se mostró: si
+el SQL cambió, el endpoint existente responde `409 destructive_approval.sql_changed`; una segunda aprobación del mismo
+SQL responde `409 destructive_approval.duplicate`. `reinforced_confirmation=true`: la SPA debe pedir una confirmación
+reforzada. `blocked_reason = access.self_approval_forbidden` si la persona escribió o editó la versión por última vez.
+
+Pendiente = dirección `up`, veredicto destructivo, blueprint con alguna base en un entorno que bloquea lo destructivo,
+versión posterior a la cacheada de esa base (`managed_databases.model_version`) y sin aprobación vigente con la huella de
+hoy que la cubra. Errores del detalle: `403 access.forbidden`, `404 destructive_approval.not_found`.
+
 ---
 
 *Generado a partir del código fuente del backend (rutas, schemas y DTOs). Para el detalle de cada
