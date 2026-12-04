@@ -21,7 +21,9 @@ from types import SimpleNamespace
 from sqlalchemy import text
 
 from app.core.database import Database
+from app.controllers import pending_approval_controller
 from app.controllers.pending_approval_controller import PendingApprovalController
+from app.services import pending_approval_catalog
 from tests.access_request_helpers import approver_client, client_as, create_user, release_approver
 from tests.scope_helpers import env_id
 from tests.test_capability_grant_approval import SENSITIVE, second, target  # noqa: F401
@@ -439,3 +441,11 @@ def test_the_counter_completes_a_missing_verdict_instead_of_under_reporting(
             text("SELECT COUNT(*) FROM model_migration_destructive_verdicts")
         ).scalar()
     assert stored > 0
+
+
+def test_every_catalog_type_has_an_approve_capability_and_no_duplicates():
+    # El vocabulario cerrado del catálogo es el contrato con la SPA: un tipo sin capacidad de
+    # aprobar quedaría visible para nadie (o, peor, sin regla de quién lo ve).
+    catalog_types = pending_approval_catalog.PENDING_APPROVAL_TYPES
+    assert len(set(catalog_types)) == len(catalog_types)
+    assert set(catalog_types) == set(pending_approval_controller._APPROVE_CAPABILITY)
