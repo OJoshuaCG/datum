@@ -403,3 +403,58 @@ def test_un_lote_y_su_clon_hijo_abandonados_se_cierran_en_la_misma_pasada(no_liv
 
     assert reaped[catalog.KIND_CLONE_BATCH] == [batch_id]
     assert reaped[catalog.KIND_CLONE] == [child_id]
+
+
+# --------------------------------------------------------------------------- #
+# Cableado: OperationsController y la tarea periódica de main.py      #
+# --------------------------------------------------------------------------- #
+def test_operations_controller_aplica_el_filtro_de_abandonadas_a_cada_tipo(no_live_workers):
+    from app.controllers.operations_controller import OperationsController
+
+    (stale_export,) = _commit(_export("running"))
+    (fresh_export,) = _commit(_export("running"))
+    _set_updated_at(ExportJob, stale_export, datetime.utcnow() - THRESHOLD - timedelta(hours=1))
+
+    class _EveryCapability:
+        def has(self, capability):
+            return True
+
+    result = OperationsController().active(_EveryCapability())  # type: ignore[arg-type]
+
+    exports = [o["id"] for o in result["operations"] if o["kind"] == "export"]
+    assert exports == [fresh_export]
+
+
+def test_la_tarea_periodica_de_main_corre_el_reaper_y_sobrevive_a_un_fallo(monkeypatch):
+    import asyncio
+
+    import main
+
+    calls: list[str] = []
+
+    def fake_reap() -> int:
+        calls.append("reap")
+        if len(calls) == 1:
+            raise RuntimeError("fallo transitorio")
+        return 0
+
+    monkeypatch.setattr(reaper, "reap_abandoned_count", fake_reap)
+
+    async def run_two_passes() -> None:
+        sleeps = 0
+        real_sleep = asyncio.sleep
+
+        async def counting_sleep(_seconds):
+            nonlocal sleeps
+            sleeps += 1
+            if sleeps > 2:
+                raise asyncio.CancelledError
+            await real_sleep(0)
+
+        monkeypatch.setattr(main.asyncio, "sleep", counting_sleep)
+        with pytest.raises(asyncio.CancelledError):
+            await main._reap_abandoned_operations_periodically(1)
+
+    asyncio.run(run_two_passes())
+
+    assert calls == ["reap", "reap"]
