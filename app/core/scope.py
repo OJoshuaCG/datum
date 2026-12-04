@@ -402,6 +402,18 @@ def can_at(actor: Actor, capability: Capability, target: ScopeTarget) -> bool:
     return actor.has(capability) and _layer2_allows(actor, capability, target)
 
 
+def can_at_point(actor: Actor, capability: Capability, point: ScopePoint) -> bool:
+    """
+    ``assert_at_point`` sin levantar y sin step-up: ¿capa 1 + capa 2 conceden ``capability`` en
+    ``point``? Igual que ``can_at``, es para decidir qué mostrar y no deja rastro de denegación.
+    """
+    if not actor.has(capability):
+        return False
+    if not needs_target_resolution(actor, capability):
+        return True
+    return _permits(actor, role_at_point(actor, point), capability, point)
+
+
 def _layer2_allows(actor: Actor, capability: Capability, target: ScopeTarget) -> bool:
     """El veredicto de la capa 2, sin efectos. Lo comparten ``assert_layer2`` y ``can_at``."""
     if not needs_target_resolution(actor, capability):
