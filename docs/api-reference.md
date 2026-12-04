@@ -1306,7 +1306,7 @@ created_at }`. `applied_database_count` (cuántas BDs tienen la versión aplicad
 | `POST` | `/api/v1/database-models/{model_id}/migrations/apply-all` 🔌 | Aplica a las BDs del blueprint. Con `database_ids` se acota a **destinos concretos** (un id ajeno al blueprint → `422` con la lista); sin él, a todas hasta `max_databases`. Acepta `on_failure`. Rate limit **3/min**. |
 | `POST` | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs` 🔌 | Igual que `apply-all` (sin `dry_run`), pero el recorrido corre en background: responde **`202`** con el job. Las validaciones y el preflight destructivo corren en el request. Un job activo por blueprint (`409 migration_apply_job.already_active`). Rate limit **3/min**. |
 | `GET` | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs` | Jobs del blueprint, del más nuevo al más viejo, sin `results` (`limit` `1..100`, default `20`). |
-| `GET` | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs/{job_id}` | Estado, progreso (`processed` de `planned`) y el ítem por base. `404` si el job es de otro blueprint. |
+| `GET` | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs/{job_id}` | Estado, progreso (`processed` de `planned`) y el ítem por base. `404` si el job es de otro blueprint. `last_progress_at` es la última escritura del job (arranque o base terminada): avanza por base, no por sentencia, así que solo sirve para avisar, nunca para decidir que el job murió. |
 | `POST` | `/api/v1/database-models/{model_id}/migrations/validate` | Analiza el SQL **antes** de aplicarlo: parseo, traducción a PostgreSQL, siembra de datos, `COLLATE` forzados, sentencias destructivas y tablas internas del gateway. Con `managed_database_id` **🔌** comprueba además contra el catálogo de esa BD que las tablas referenciadas existan. Rate limit **20/min**. Ver el historial de git (`api-reference-v11.md`, eliminado). |
 
 **Banderas de política (en `ModelMigrationSummary` y en `ModelMigrationOut`).** El gateway publica
@@ -1444,6 +1444,7 @@ curl "https://<host>/api/v1/database-models/3/migrations/apply-all-jobs/17" -b c
 | No se pudo encolar | `503`, `public_context.code = migration_apply_job.enqueue_failed` y `public_context.job_id`: el job quedó `failed` en el acto y no bloquea el blueprint, así que se puede volver a pedir. |
 | Respuesta | `MigrationApplyJobOut`: `id`, `status`, `planned` (bases a recorrer), `processed`, `failed`, `total_databases`, `matched_databases`, `target_version`, `channel_slug`, `on_failure`, `force`, `error`, fechas y `results`. |
 | `results` | El **mismo ítem** que `results[]` de `apply-all`, uno por base terminada, en orden. Al cerrar se agregan los omitidos por scope (`error_code = access.forbidden`). `null` en el listado. |
+| Base en cuarentena | Sin `force` no se toca. Su ítem trae `ok: false`, `error_code = migration.database_quarantined` y `last_failure` (`{version, version_name, error, error_code, request_id}` del último intento fallido, saneado; `null` si la cuarentena no vino de una migración), para que el modal muestre la causa sin otra llamada. Igual en `apply-all` síncrono. |
 | `status` | `pending` → `running` → `done` (sin errores) \| `partial` (alguna base con `ok=false`; los omitidos por scope no cuentan) \| `failed` (el job se cortó por un error inesperado) \| `interrupted` (el proceso se reinició). El polling termina en cualquiera salvo `pending`/`running`. |
 | Durabilidad | **No** es una cola durable: tras un reinicio el job queda `interrupted` y se relanza a mano (las bases que ya terminaron reportan cero pendientes). |
 | Paralelismo | Dentro de un job las bases van en serie. `MIGRATION_APPLY_MAX_WORKERS` (default `1`) fija cuántos jobs de blueprints distintos corren a la vez; solo acelera con `MIGRATION_EXECUTOR=native`. |
@@ -1590,6 +1591,11 @@ asignado (`422` si no). Rate limit **10/min** en `apply`/`rollback`/`stamp`/`rec
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/stamp` | `version` (**obligatorio**), `force?` | Marca una versión **sin ejecutar SQL** (BDs pre-existentes). ⚠️ Ver la advertencia sobre el anti-patrón más abajo antes de usarlo para "arreglar" un fallo de `apply`. |
 | `POST` | `/api/v1/managed-databases/{db_id}/migrations/reconcile-partial` | `confirm_version` (**obligatorio**), `dry_run?`, `force?` | Deshace las sentencias que **sí** se aplicaron de una migración que falló a mitad. Ver el detalle completo más abajo. |
 | `GET` | `/api/v1/managed-databases/{db_id}/migrations/history` | `page`, `size` | Historial paginado de aplicaciones. |
+| `GET` | `/api/v1/managed-databases/{db_id}/migrations/recovery` | — | Diagnóstico de recuperación de una BD con migración fallida. **No toca el motor.** Ver «Recuperación» más abajo. |
+| `GET` | `/api/v1/managed-databases/{db_id}/migrations/recovery/databases` | `page`, `size`, `state?`, `q?` | Las BDs del blueprint, **paginadas y filtrables**, con las que tienen error primero. Lectura sobre el inventario; exige `databases.read`. Ver «Recuperación → lista de bases». |
+| `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/skip-statement` | `version`, `statement`, `confirm_version`, `confirm_statement` (**todos obligatorios**) | Da por hecha la sentencia N **si el servidor la comprueba presente** en el esquema real; avanza el checkpoint sin ejecutarla. Ver «cerrar una deriva». |
+| `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/mark-applied` | `version`, `confirm_version` (**obligatorios**) | Da la versión entera por aplicada **si el servidor comprueba TODAS sus sentencias**. Ver «cerrar una deriva». |
+| `POST` | `/api/v1/managed-databases/{db_id}/migrations/recovery/verify` | `version` (**obligatorio**) | Comprueba **contra el esquema real** lo que cada sentencia de la versión crea. Solo lectura, 🔌 toca el motor. Ver «Recuperación → verificación». |
 
 **Query params de `apply`:**
 
@@ -1839,9 +1845,19 @@ campo a leer para armar un flujo guiado (listar esas versiones y enlazar a
 
 ```json
 { "data": [ { "id": 10, "managed_database_id": 5, "model_migration_id": 2, "version": "0002",
-              "applied_at": "2026-06-26T10:00:00Z", "status": "applied", "error": null, "execution_ms": 31 } ],
+              "version_name": "agrega tenant", "applied_at": "2026-06-26T10:00:00Z",
+              "status": "applied", "error": null, "execution_ms": 31,
+              "failed_statement_index": null, "engine_version": "8.0.36" } ],
   "pagination": { "page": 1, "size": 20, "total": 2, "...": "..." } }
 ```
+
+`version_name`, `failed_statement_index` y `engine_version` se **congelan** al registrar el
+intento (columnas de `database_migration_history`): el checkpoint que sabe "murió en la
+sentencia 3" se borra al recuperar la BD, el nombre de la versión puede cambiar después y la
+versión del motor solo se podría releer abriendo conexión. `engine_version` es solo
+`mayor.menor.parche` (sin el empaquetado de `VERSION()`), leída de la conexión que el apply ya
+tenía abierta; `null` si el intento no llegó a conectar o en filas anteriores a la columna.
+`failed_statement_index` va en la dirección del evento (en un rollback, el índice del reverso).
 
 > **Cuarentena:** una migración multi-sentencia que falla a mitad (con `on_failure=leave`,
 > o si `auto`/`reconcile` no pudieron reconciliar del todo) deja la BD en
@@ -1850,6 +1866,273 @@ campo a leer para armar un flujo guiado (listar esas versiones y enlazar a
 > sentencias irreversibles, este estado no debería acumularse — es la recuperación de
 > último recurso, no el flujo esperado. El gateway re-valida el `checksum` antes de
 > aplicar: si la migración fue alterada en la BD del gateway, responde `409`.
+>
+> El `409` de cuarentena trae en `detail.public_context` (visible en cualquier entorno):
+>
+> ```json
+> { "code": "migration.database_quarantined",
+>   "last_failure": { "version": "0008", "version_name": "Agregar tenant_id",
+>                     "error": "(1060) Duplicate column name 'tenant_id'",
+>                     "error_code": "engine.duplicate_object", "request_id": "a1b2c3" } }
+> ```
+>
+> `last_failure` es `null` cuando la cuarentena no vino de una migración (el clonado, el cambio
+> de collation y el alta también dejan `status: "error"`): no se inventa una causa. `force`
+> **solo levanta la cuarentena**: reintenta la sentencia que falló, nunca la salta.
+
+#### Recuperación — `GET .../migrations/recovery`
+
+Todo lo que hace falta para decidir cómo sacar una BD de la cuarentena, en una sola lectura.
+**No abre conexión a ningún motor**: sale entero de la BD del gateway (inventario, historial,
+checkpoint y manifiesto). **No ejecuta nada**: cada acción es un endpoint que ya existe
+(`reconcile-partial` con `dry_run`, `PATCH` de la versión, `stamp`, `apply`).
+
+- Capacidad: `blueprints.read`. `blueprint_databases.items` solo se llena si además se tiene
+  `databases.read`; sin ella viaja `items: []` y el `summary` igual.
+- `404` si la BD gestionada no existe · `409` `migration.recovery_no_blueprint` (en
+  `public_context.code`) si la BD no tiene blueprint.
+- Solo sesión: no hay tool del MCP para esto.
+
+```jsonc
+{ "data": {
+  "managed_database_id": 5, "database_name": "app_prod",
+  "environment": { "id": 3, "slug": "production", "name": "Producción" },   // o null
+  "server": { "id": 42, "name": "mysql-01", "host": "10.0.0.5", "port": 3306,
+              "engine": "mysql", "engine_version": "8.0.36" },
+  "blueprint": { "id": 3, "slug": "whatsapp", "name": "WhatsApp",
+                 "latest_version": "0008", "latest_version_name": "agrega tenant" },
+  "state": "quarantined_by_migration",    // | "quarantined_other" | "healthy"
+  "current_version": { "version": "0007", "name": "índices" },             // o null
+  "failure": {                                                              // o null
+    "version": "0008", "version_name": "agrega tenant",
+    "failed_at": "2026-11-27T09:00:00", "actor_username": "ana", "execution_ms": 412,
+    "error": "(1061) Duplicate key name 'ix_t1_tenant'", "error_code": "engine.duplicate_object",
+    "request_id": "a1b2c3", "failed_statement_index": 3, "total_statements": 3,
+    "applied_checksum": "9f…", "engine_version": "8.0.36" },
+  "progress": {                                                             // o null
+    "version": "0008", "applied_statements": 2, "total_statements": 3,
+    "manifest_available": true, "reconcilable": true, "reconcilable_with_force": false,
+    "reason": null },
+  "sql_frozen": true,
+  "statements": [
+    { "seq": 1, "kind": "table", "object_type": "table", "object_name": "t1",
+      "sql_preview": "CREATE TABLE t1 (id INT PRIMARY KEY)", "progress_state": "applied",
+      "reversible": true, "destructive": false, "down_confirmed": true, "op_group": null,
+      "verification": "not_checked" } ],
+  "attempts": [
+    { "id": 91, "at": "2026-11-27T09:00:00", "actor_username": "ana", "version": "0008",
+      "version_name": "agrega tenant", "direction": "up", "status": "failed",
+      "applied_checksum": "9f…", "error": "(1061) Duplicate key name 'ix_t1_tenant'",
+      "error_code": "engine.duplicate_object", "request_id": "a1b2c3",
+      "failed_statement_index": 3 } ],
+  "blueprint_databases": {
+    "source": "inventory",
+    "summary": { "total": 4, "up_to_date": 2, "behind": 1, "never_applied": 0, "error": 1 },
+    "items": [ { "managed_database_id": 5, "name": "app_prod", "environment_slug": "production",
+                 "server_name": "mysql-01", "engine": "mysql", "engine_version": "8.0.36",
+                 "version": "0007", "version_name": "índices", "state": "error" } ] },
+  "actions": [
+    { "key": "reconcile", "available": true, "blocked_reason": null },
+    { "key": "edit_version", "available": false, "blocked_reason": "partial_progress_blocks_edit" },
+    { "key": "clear_state", "available": true, "blocked_reason": null },
+    { "key": "skip_statement", "available": false, "blocked_reason": "last_statement" },
+    { "key": "mark_failed_version", "available": true, "blocked_reason": null },
+    { "key": "apply", "available": false, "blocked_reason": "quarantined" },
+    { "key": "apply_force", "available": true, "blocked_reason": null } ] } }
+```
+
+**Semántica:**
+
+- `state`: `quarantined_by_migration` si `status=error` **y** hay un evento de migración
+  fallido; `quarantined_other` si `status=error` sin él (clonado, collation, alta); `healthy` si
+  no está en `error`. `failure` solo viaja en `quarantined_by_migration`.
+- `statements`: del manifiesto de la versión que falló (o, sin fallo vigente, de la del avance
+  parcial). Sin manifiesto usable para el motor: `[]` y `progress.manifest_available=false`.
+  `progress_state`: con checkpoint de esa versión, `seq <= applied_statements` es `applied`, la
+  siguiente `failed_here` si hubo fallo y el resto `pending`; sin checkpoint, todas `unknown`.
+- `kind`: derivado del `object_type` del manifiesto (`foreign_key`/`unique_constraint`/
+  `check_constraint`/`primary_key` → `constraint`; `materialized_view` → `view`; `event` →
+  `routine`; secuencias, tipos enum, extensiones o `null` → `other`). Una migración de datos
+  (`kind=data`) es siempre `data`.
+- `sql_preview`: una sola línea (espacios colapsados), máx. 240 caracteres con `…`. Es el SQL
+  de la **definición** de la versión, que `blueprints.read` ya lee completo; nunca es texto del
+  motor.
+- `verification`: siempre `"not_checked"` en esta fase. La lectura del esquema real por objeto
+  no está implementada; el campo existe para no cambiar el contrato cuando exista.
+- `attempts`: últimos 20 eventos de **esta** BD, más reciente primero, con el mismo saneado que
+  `/history`.
+- `sql_frozen`: la misma decisión del listado de versiones (`ModelMigrationOut.sql_frozen`) para
+  la versión en foco: `true` si alguna BD la tiene aplicada o hay avance parcial.
+- `blueprint_databases`: `source: "inventory"` — la versión de cada BD es la copia del gateway
+  (`model_version`), no una lectura del motor. `state`: `error` gana; sin versión,
+  `never_applied`; versión ≥ la última, `up_to_date`; si no, `behind`. `engine_version` es la
+  del último evento de migración registrado en ese servidor (puede estar desactualizada).
+- `server.engine_version`: ídem, del último evento registrado en ese servidor; `null` si nunca
+  se registró una.
+
+**`actions[]`** — siempre las cinco, en este orden. `blocked_reason` es un **código** cerrado
+(`app/services/migration_recovery_catalog.py`), no prosa. Las capacidades del solicitante **no**
+se evalúan acá.
+
+| `key` | Disponible cuando | `blocked_reason` si no |
+|---|---|---|
+| `reconcile` | Hay avance parcial y (`reconcilable` o `reconcilable_with_force`). | `no_partial_progress`, `no_manifest`, `manifest_mismatch`, `no_reverses` |
+| `edit_version` | No hay avance parcial (con avance, el `PATCH` responde 409). | `partial_progress_blocks_edit` |
+| `clear_state` | La BD está en cuarentena, **no** hay vía de `reconcile` y existe una versión anterior (stamp a esa versión con `force`: borra avance y cuarentena, **no deshace nada**). | `not_quarantined`, `reconcile_first`, `no_previous_version` |
+| `skip_statement` | La BD está en cuarentena, el motor es MySQL/MariaDB, hay avance parcial y la sentencia que falló **no** es la última. Avanza el checkpoint sin ejecutarla (ver «verificación»). | `not_quarantined`, `unsupported_engine`, `no_partial_progress`, `last_statement` |
+| `mark_failed_version` | La BD está en cuarentena y el motor es MySQL/MariaDB. Da la versión **entera** por aplicada (stamp con `force`). El servidor reverifica TODAS las sentencias y rechaza si alguna no coincide: la disponibilidad acá **no** es una afirmación sobre el esquema. | `not_quarantined`, `unsupported_engine` |
+| `apply` | La BD no está en cuarentena. | `quarantined` |
+| `apply_force` | La BD está en cuarentena. Reintenta con `force` la sentencia que falló (retoma en la siguiente a la última del checkpoint; **no la salta**): es el cierre de una reconciliación hecha a mano. | `not_quarantined` |
+
+`no_reverses`: hay manifiesto alineado, pero ninguna de las sentencias aplicadas tiene reverso
+(ni con `force` hay nada que ejecutar).
+
+`reconcile_first`: mientras `reconcile` esté disponible, `clear_state` se bloquea: el stamp no deshace
+nada y dejaría las sentencias ya corridas en la BD. `no_previous_version`: la BD no tiene ninguna
+versión aplicada, así que el stamp «a la versión anterior» no tiene destino.
+
+#### Recuperación — verificación contra el esquema real: `POST .../migrations/recovery/verify`
+
+El `GET` de diagnóstico no abre conexión al motor (el motor puede ser justo lo que falla), así que
+no puede decir si lo que una sentencia crea **ya existe** en la base. Esta acción, explícita y aparte,
+sí lo hace. Es lo que separa «reintentar y que vuelva a fallar con *ya existe*» de «la sentencia ya
+está hecha».
+
+- **Capacidad:** `blueprints.apply` sobre esa BD (`BlueprintsApplyAtDb`): usa la credencial
+  privilegiada del gateway. `10/minute`. Queda auditada (`migration.recovery_verify`, `touched_engine`).
+- **Solo lectura:** `SELECT` sobre `INFORMATION_SCHEMA` con el nombre de tabla como **parámetro
+  enlazado**; la sesión se fija en `READ ONLY` si el motor lo admite. Funciona con una BD «cerrada a
+  agentes»: la lectura la hace el gateway, no el MCP.
+- **Solo MySQL/MariaDB.** En otro motor cada sentencia es `not_verifiable` / `unsupported_engine`.
+- **Sin sentencias en el cuerpo del contrato de manifiesto:** las sentencias salen de la misma fuente
+  que el checkpoint (`MigrationRunner.statement_lists`), así que `seq` **es** el índice del checkpoint,
+  haya o no manifiesto.
+
+Request: `{ "version": "0150" }` (solo dígitos, 4–10).
+
+```json
+{ "data": {
+  "managed_database_id": 7, "database_name": "app_prod", "version": "0150", "engine": "mariadb",
+  "verified_at": "2026-11-28T02:40:00Z", "truncated": false, "all_present_same": false,
+  "summary": { "total": 3, "present_same": 2, "present_different": 0, "missing": 1, "not_verifiable": 0 },
+  "statements": [
+    { "seq": 2, "sql_preview": "ALTER TABLE `t` ADD COLUMN …", "verification": "present_same",
+      "reason": null, "objects": ["t.col"], "differences": [],
+      "compared": ["type", "nullable", "default", "comment"], "not_compared": ["position"],
+      "checkpoint_applied": false } ] } }
+```
+
+| `verification` | Significa |
+|---|---|
+| `present_same` | **Lo comparado coincide** con lo que la sentencia define. No es «idéntico»: léase `compared` y `not_compared`. |
+| `present_different` | El objeto existe pero algo comparado difiere (`differences[]`: `object`, `field`, `expected`, `actual`), o una sentencia de varias acciones está a medias. |
+| `missing` | El objeto que la sentencia crea no existe. |
+| `not_verifiable` | No se sabe comprobar; `reason` ∈ `unsupported_statement`, `unsupported_engine`, `parse_error`, `schema_qualified`. **Nunca se trata como «presente».** |
+
+Se sabe verificar: `ALTER TABLE … ADD COLUMN` (una o varias acciones), `ALTER TABLE … MODIFY COLUMN c
+ENUM(…)` (lista completa y en orden), `CREATE TABLE` (sus columnas) y `CREATE INDEX`. **No se compara**:
+la posición de la columna (`AFTER`), los índices y claves foráneas de un `CREATE TABLE`, ni el charset de
+tabla. `all_present_same` es `true` solo si **todas** las sentencias están `present_same` y no hay
+truncado (tope de 200 sentencias). Los valores devueltos se recortan a 200 caracteres.
+
+Errores: `404` BD o versión inexistente (no se abre conexión), `409 migration.recovery_no_blueprint`,
+`422` versión con formato inválido, `403` sin capacidad, y el error ya traducido del motor
+(`502`/`504`) si no se pudo leer; **nunca** se vuelca `str(exc)` del motor.
+
+#### Recuperación — cerrar una deriva: `skip-statement` y `mark-applied`
+
+Las dos acciones que cierran el caso «el objeto que la sentencia crea **ya existía**» sin editar el SQL
+compartido de la versión (que otras bases ya aplicaron) ni usar `stamp` a ciegas. Ambas: capacidad
+`blueprints.apply` sobre la BD, `10/minute`, MySQL/MariaDB, confirmación escrita y **auditoría de
+intención ANTES de mutar** (fail-closed). Y ambas **reverifican en el servidor**: no se fían de la palabra
+de quien las pide.
+
+**`POST /managed-databases/{db_id}/migrations/recovery/skip-statement`** — Body: `{ version, statement,
+confirm_version, confirm_statement }` (`confirm_*` deben ser exactamente `version` y `statement`; si no,
+`422 migration.recovery_confirm_mismatch`). Avanza el checkpoint de `statement - 1` a `statement` **sin
+ejecutar la sentencia**, y solo si dentro del advisory lock del apply la sentencia está `present_same`
+en el esquema real; si no, `409 migration.skip_not_verified` (`verification`, `reason`, `differences[]`) y
+el checkpoint no se mueve. `409 migration.skip_not_allowed` con `reason`:
+
+| `reason` | Significa |
+|---|---|
+| `unsupported_engine` | La comprobación solo existe para MySQL/MariaDB. |
+| `out_of_range` | La versión no tiene esa sentencia (`total` viaja en el contexto). |
+| `last_statement` | Es la última: el resume con `last == total` **reejecutaría todo**. La salida es `mark-applied`. |
+| `not_resumable` | La versión no admite checkpoint por sentencia (estado de sesión, rutinas, datos). |
+| `not_failed_version` | No tiene avance y no es la versión que falló en esta BD. |
+| `checkpoint_mismatch` | El avance no está en `statement - 1` (`expected_statement` dice cuál toca). |
+| `checksum_mismatch` | El SQL de la versión cambió desde que se guardó el avance. |
+
+Respuesta: `{ managed_database_id, version, statement, total_statements, last_statement_index,
+remaining_statements, next_action: "apply_force" }`. **No toca la cuarentena**: se continúa con
+`POST .../apply?force=true`, que retoma en `statement + 1`.
+
+**`POST /managed-databases/{db_id}/migrations/recovery/mark-applied`** — Body: `{ version, confirm_version }`.
+Da la versión **entera** por aplicada (el `stamp` de siempre, con `force`: borra el avance y la cuarentena),
+pero solo si **todas** sus sentencias están `present_same` y no hay truncado; si no, `409
+migration.mark_applied_not_verified` (`summary`, `first_not_same`). A diferencia de `POST .../stamp`,
+que afirma lo que se le dice, acá el servidor lo comprueba antes. Respuesta: `{ verification: <summary>,
+status: <MigrationStatusOut> }`.
+
+Flujo de una deriva: **Comprobar esquema real** → **Dar por hecha la sentencia N** (una por una, las que
+coincidan) → **Reintentar apply (force)** (ejecuta las que faltan), o **Dar la versión por aplicada** si
+todas coinciden.
+
+#### Recuperación — sentencias sin manifiesto y lista de bases
+
+**`statements[]` ya no sale vacío sin manifiesto.** Una versión escrita a mano no tiene manifiesto, y el
+panel no mostraba el SQL que falló. Ahora el diagnóstico numera las sentencias con
+`MigrationRunner.statement_lists` —la misma fuente que el checkpoint, así que `seq` **es** el índice del
+avance guardado— sin abrir conexión. Campos nuevos por sentencia: `sql` (completo, recortado a 8000
+caracteres con `sql_truncated`) y `source` (`manifest` | `sql`). Sin manifiesto el tipo y el objeto se
+deducen parseando la sentencia (lo que no se reconoce es `other`), `reversible` y `down_confirmed` son
+`false` (no se conoce ningún reverso) y `destructive` sale del clasificador de la sentencia. Tope de 200
+sentencias; `statements_truncated` avisa si hay más. El SQL ya lo expone `blueprints.read` en el detalle
+de la versión: no abre superficie nueva.
+
+**`blueprint_databases.items` trae solo las primeras 20 por relevancia** (con error, atrasadas, sin aplicar
+y al día; dentro de cada grupo por nombre) y `items_truncated` avisa si hay más. El resumen sigue
+completo. Sin el tope la respuesta crecía con cada base del blueprint.
+
+**`GET /managed-databases/{db_id}/migrations/recovery/databases`** — la lista completa, paginada
+(`page`, `size`), con `state` (`error` | `behind` | `never_applied` | `up_to_date`) y `q` (subcadena del
+nombre, sin distinguir mayúsculas), en el mismo orden de relevancia. Cada elemento tiene la forma de
+`blueprint_databases.items[]`. Se calcula sobre el inventario en una pasada y se filtra y pagina en
+memoria: no abre conexión a ningún motor y es barato hasta miles de bases. `403` sin `databases.read`
+(lista nombres de bases), `404` BD inexistente, `409 migration.recovery_no_blueprint`, `422` estado inválido.
+
+**`verify` → `beyond_checkpoint`**: sentencias que YA están en el esquema real más allá de la que toca
+según el avance guardado. Delatan que el avance va **atrasado**: el DDL de MySQL/MariaDB no es
+transaccional y un intento previo pudo ejecutar más sentencias de las que alcanzó a registrar. Vacío sin
+checkpoint. Cobertura ampliada de la verificación: `MODIFY COLUMN` con cualquier tipo reconocible (una
+sola acción) y `ADD [UNIQUE] INDEX|KEY`.
+
+#### Operaciones en curso — `GET /api/v1/operations/active`
+
+Alimenta la **barra de actividad global** de la SPA: junta en una sola consulta las operaciones en segundo
+plano que escriben sobre bases y siguen vivas, de todos los tipos. Antes cada pantalla pintaba el avance de
+su propio job dentro de la página y se perdía al navegar o hacer scroll.
+
+- **Auth:** sesión (`self.read`). Cada tipo se incluye solo si la persona tiene su capacidad de **lectura**,
+  la misma que ya exige su listado o detalle: `apply_all` → `blueprints.read`, `clone` y `clone_batch` →
+  `clones.read`, `export` → `exports.read`, `collation` → `collation.read`. No amplía lo que cada pantalla
+  expone. `kinds_visible` dice qué tipos ve, para distinguir «nada en curso» de «no lo ves».
+- **Respuesta:** `{ operations: [...], kinds_visible: [...] }`, más recientes primero. Cada operación:
+  `kind` (`apply_all` | `clone` | `clone_batch` | `export` | `collation`), `id`, `status` (`pending` |
+  `running`), `phase`, `done`/`total`/`failed` (apply-all y lotes), `started_at`, `last_progress_at`,
+  `stalled`, `cancel_requested`, `created_by_username` (si el tipo lo guarda) y el destino
+  (`model_id`/`model_name`, `server_id`/`database_name`, origen y destino de un clonado, `target_version`,
+  `batch_id`). **Solo estado**: nunca `confirm_token`, `results`, `error` ni SQL.
+- **Qué cuenta como «en curso»:** `pending` y `running` en apply-all y lotes de clonado (nacen ya
+  encolados); **solo `running`** en clonado, exportación y collation, porque ahí `pending` es TAMBIÉN el
+  plan recién creado y sin ejecutar, y no hay columna que los distinga.
+- **`stalled`:** `updated_at` sin cambios hace más de 10 minutos («posiblemente colgada»). Es un aviso: no
+  cierra ni cancela nada.
+- **Lotes de clonado:** el lote es el agrupador (`done` = hijos terminados, `total`) y sus jobs hijos **no**
+  se listan aparte.
+- **Costo:** una consulta por tabla, solo estados vivos, con tope de 50 por tipo y columnas proyectadas.
+- Las operaciones **síncronas** (apply, rollback, stamp de una base) no son jobs y no aparecen aquí.
 
 ---
 
@@ -2748,6 +3031,12 @@ alta pendiente.
 | 89 | POST | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs` | 🔒 | 🔌 |
 | 90 | GET | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs` | 🔒 | — |
 | 91 | GET | `/api/v1/database-models/{model_id}/migrations/apply-all-jobs/{job_id}` | 🔒 | — |
+| 92 | GET | `/api/v1/managed-databases/{db_id}/migrations/recovery` | 🔒 | — |
+| 93 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/verify` | 🔒 `blueprints.apply` | 🔌 (solo lectura) |
+| 94 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/skip-statement` | 🔒 `blueprints.apply` | 🔌 |
+| 95 | POST | `/api/v1/managed-databases/{db_id}/migrations/recovery/mark-applied` | 🔒 `blueprints.apply` | 🔌 |
+| 96 | GET | `/api/v1/managed-databases/{db_id}/migrations/recovery/databases` | 🔒 `blueprints.read` + `databases.read` | — |
+| 97 | GET | `/api/v1/operations/active` | 🔒 `self.read` + lectura por tipo | — |
 
 \* Toca el motor solo cuando el flag (`provision` / `drop_remote` / `execute_immediately`)
 es `true`. Los grants y `provision`/`apply-profile` tocan el motor siempre. Los

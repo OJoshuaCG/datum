@@ -10,13 +10,14 @@ Crea/borra BDs reales en el motor destino. Flags y rutas que tocan el motor:
 - ``?provision=true`` en reassign-owner → re-grant / ALTER OWNER en el motor.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path as FPath, Query, Request
 
 from app.controllers.grant_controller import GrantController
 from app.controllers.managed_database_controller import ManagedDatabaseController
 from app.controllers.managed_migration_controller import ManagedMigrationController
+from app.controllers.migration_recovery_controller import MigrationRecoveryController
 from app.core.authz import (
     BlueprintsRead,
     DatabasesRead,
@@ -26,6 +27,7 @@ from app.core.authz import (
 )
 from app.core.actor import Actor
 from app.core.limiter import limiter
+from app.exceptions import AppHttpException
 from app.models.enums import EngineType, ProvisionStatus
 from app.schemas.managed_database import (
     AgentAccessIn,
@@ -36,6 +38,16 @@ from app.schemas.managed_database import (
     ManagedDatabaseProvisionOut,
     ManagedDatabaseUpdate,
     ReassignOwnerIn,
+)
+from app.schemas.migration_recovery import (
+    RecoveryDatabaseOut,
+    RecoveryMarkAppliedIn,
+    RecoveryMarkAppliedOut,
+    RecoveryOut,
+    RecoverySkipIn,
+    RecoverySkipOut,
+    RecoveryVerifyIn,
+    RecoveryVerifyOut,
 )
 from app.schemas.model_migration import (
     MigrationApplyOut,
@@ -866,3 +878,139 @@ def migration_history(actor: BlueprintsRead, db_id: int, pagination: PaginationD
         db_id, limit=pagination.size, offset=pagination.offset
     )
     return paginated(items, total=total, pagination=pagination)
+
+
+@router.get(
+    "/{db_id}/migrations/recovery",
+    response_model=ApiResponse[RecoveryOut],
+)
+def migration_recovery(actor: BlueprintsRead, db_id: int):
+    """
+    Diagnóstico de recuperación de una BD con migración fallida. **Lectura pura: no abre
+    conexión a ningún motor**; todo sale de la BD del gateway.
+
+    Devuelve qué falló y dónde, el avance parcial, las sentencias de esa versión, los últimos
+    intentos, cómo están las demás BDs del blueprint y qué acciones están disponibles (con la
+    razón en código cuando no). No ejecuta nada: las acciones son los endpoints que ya existen.
+
+    ``blueprint_databases.items`` solo se llena si el solicitante además tiene
+    ``databases.read``; sin ella viaja solo el resumen. 404 si la BD no existe; 409
+    ``migration.recovery_no_blueprint`` si no tiene blueprint.
+
+    Sin tool del MCP a propósito: las rutas REST solo aceptan sesión, y exponerlo a agentes
+    entregaría el SQL de las sentencias (``sql_preview``), que el MCP gobierna con su propio scope.
+    """
+    data = MigrationRecoveryController().recovery(
+        db_id, include_databases=actor.has(Capability.DATABASES_READ)
+    )
+    return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/verify",
+    response_model=ApiResponse[RecoveryVerifyOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_verify(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoveryVerifyIn
+):
+    """
+    Comprueba, **contra el esquema real de la BD**, lo que cada sentencia de la versión crea: si
+    ya existe y con la misma definición (``present_same``), difiere (``present_different``), falta
+    (``missing``) o no se sabe comprobar (``not_verifiable``, con su razón).
+
+    **Solo lectura**: ``SELECT`` sobre ``INFORMATION_SCHEMA`` con la credencial del gateway (no la
+    de los agentes, así que una BD cerrada a agentes también se verifica). Es la única parte de la
+    recuperación que abre conexión al motor; el ``GET .../recovery`` sigue sin hacerlo. Solo
+    MySQL/MariaDB: en otro motor todo es ``not_verifiable``/``unsupported_engine``.
+
+    Lo comparado viaja en ``compared`` y lo que NO se comparó (posición de columna, índices y claves
+    foráneas de un ``CREATE TABLE``) en ``not_compared``: «misma definición» es sobre lo primero.
+    Auditado. Sin tool del MCP, igual que el diagnóstico.
+    """
+    data = MigrationRecoveryController().verify(db_id, version=body.version, admin=actor)
+    return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/skip-statement",
+    response_model=ApiResponse[RecoverySkipOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_skip_statement(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoverySkipIn
+):
+    """
+    Da por hecha la sentencia ``statement`` de la versión que falló: avanza el checkpoint de la BD
+    de ``statement - 1`` a ``statement`` **sin ejecutarla**, porque su efecto ya está en el esquema real.
+
+    **El servidor lo comprueba**: dentro del advisory lock del apply lee el esquema y solo avanza si la
+    sentencia está ``present_same``; si no, 409 ``migration.skip_not_verified`` con el veredicto y las
+    diferencias. Doble confirmación escrita (``confirm_version`` y ``confirm_statement``, 422
+    ``migration.recovery_confirm_mismatch``). 409 ``migration.skip_not_allowed`` con ``reason``:
+    ``unsupported_engine``, ``out_of_range``, ``last_statement`` (ahí la salida es ``mark-applied``),
+    ``not_resumable``, ``not_failed_version``, ``checkpoint_mismatch``, ``checksum_mismatch``.
+
+    No toca la cuarentena: se continúa con ``POST .../apply?force=true``, que retoma en ``statement + 1``.
+    Auditado fail-closed (la intención se registra ANTES de mutar). Solo MySQL/MariaDB.
+    """
+    data = MigrationRecoveryController().skip_statement(
+        db_id,
+        version=body.version,
+        statement=body.statement,
+        confirm_version=body.confirm_version,
+        confirm_statement=body.confirm_statement,
+        admin=actor,
+    )
+    return success(data=data)
+
+
+@router.post(
+    "/{db_id}/migrations/recovery/mark-applied",
+    response_model=ApiResponse[RecoveryMarkAppliedOut],
+)
+@limiter.limit("10/minute")
+def migration_recovery_mark_applied(
+    request: Request, actor: BlueprintsApplyAtDb, db_id: int, body: RecoveryMarkAppliedIn
+):
+    """
+    Da la versión **entera** por aplicada (stamp con ``force`` a esa versión), pero solo si el esquema
+    real tiene TODAS sus sentencias (``present_same`` en cada una, sin truncar). Si no, 409
+    ``migration.mark_applied_not_verified`` con el resumen y la primera sentencia que no coincide.
+
+    A diferencia de ``POST .../stamp``, que afirma lo que se le dice, acá el servidor lo comprueba
+    antes. Borra el avance guardado y la cuarentena (es el stamp de siempre). Confirmación escrita
+    ``confirm_version``. Auditado fail-closed. Solo MySQL/MariaDB.
+    """
+    data = MigrationRecoveryController().mark_applied(
+        db_id, version=body.version, confirm_version=body.confirm_version, admin=actor
+    )
+    return success(data=data)
+
+
+@router.get(
+    "/{db_id}/migrations/recovery/databases",
+    response_model=ApiResponse[list[RecoveryDatabaseOut]],
+)
+def migration_recovery_databases(
+    actor: BlueprintsRead,
+    db_id: int,
+    pagination: PaginationDep,
+    state: Literal["error", "behind", "never_applied", "up_to_date"] | None = Query(
+        None, description="Filtra por estado de la BD."
+    ),
+    q: str | None = Query(None, max_length=100, description="Subcadena del nombre."),
+):
+    """
+    Las BDs del mismo blueprint que ``db_id``, **paginadas y filtrables**, ordenadas por relevancia
+    (con error, atrasadas, sin aplicar y al día). Es la lista completa que el diagnóstico ya no
+    trae: ahí van solo las primeras y el resumen. Lectura pura sobre el inventario: no abre
+    conexión a ningún motor. Exige además ``databases.read`` (403 sin ella: lista nombres de BDs).
+    """
+    if not actor.has(Capability.DATABASES_READ):
+        raise AppHttpException("No tienes permiso para listar bases de datos.", 403)
+    items, total = MigrationRecoveryController().databases_page(
+        db_id, state=state, query=q, page=pagination.page, size=pagination.size
+    )
+    return paginated(items, total, pagination)
+

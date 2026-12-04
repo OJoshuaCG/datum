@@ -804,6 +804,37 @@ class MigrationHistoryOut(BaseModel):
     request_id: str | None = Field(
         None, description="Correlaciona con audit_log y con los logs HTTP."
     )
+    version_name: str | None = Field(
+        None,
+        description=(
+            "Nombre de la versión al momento del intento (congelado); para filas previas a esa "
+            "columna, el nombre ACTUAL de la migración."
+        ),
+    )
+    failed_statement_index: int | None = Field(
+        None,
+        description=(
+            "Sentencia (1-based, en la dirección del evento) en la que murió el intento. Null si "
+            "no falló, si no había checkpoint o en filas previas a la columna."
+        ),
+    )
+    engine_version: str | None = Field(
+        None,
+        description=(
+            "Versión numérica del motor sobre la que corrió (mayor.menor.parche). Null si el "
+            "intento no llegó a abrir conexión o en filas previas a la columna."
+        ),
+    )
+
+
+class MigrationLastFailureOut(BaseModel):
+    """Último intento fallido de una BD, abreviado (409 de cuarentena e ítem del apply-all)."""
+
+    version: str | None = None
+    version_name: str | None = None
+    error: str | None = Field(None, description="Texto SANEADO, como en el historial.")
+    error_code: str | None = None
+    request_id: str | None = None
 
 
 class ApplyAllItemOut(BaseModel):
@@ -873,6 +904,14 @@ class ApplyAllItemOut(BaseModel):
         description=(
             "Hay resultados legibles en GET /managed-databases/{id}/migrations/{version}"
             "/select-results para esta BD."
+        ),
+    )
+    last_failure: MigrationLastFailureOut | None = Field(
+        None,
+        description=(
+            "Solo con error_code='migration.database_quarantined': el último intento fallido de "
+            "esta BD, para mostrar la causa sin otra llamada. Null si la cuarentena no vino de "
+            "una migración (clonado, collation, alta)."
         ),
     )
 
@@ -950,6 +989,14 @@ class MigrationApplyJobOut(BaseModel):
     created_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    last_progress_at: datetime | None = Field(
+        None,
+        description=(
+            "Última vez que el job escribió su estado (arranque o una base terminada). Avanza "
+            "por BASE, no por sentencia: un ALTER largo legítimo también deja pasar tiempo sin "
+            "cambiarlo, así que solo sirve para AVISAR, nunca para decidir que el job murió."
+        ),
+    )
     results: list[ApplyAllItemOut] | None = Field(
         None,
         description=(

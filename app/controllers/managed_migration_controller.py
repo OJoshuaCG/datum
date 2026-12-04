@@ -61,6 +61,7 @@ from app.services.channel_pointer_sync import sync_automatic_pointers_safely
 from app.services import engine_error_catalog
 from app.services import environment_catalog as ecodes
 from app.services import migration_capture_catalog as ccodes
+from app.services import migration_recovery_catalog as recovery_codes
 from app.services import provisioning_catalog as pcodes
 from app.services.capability_catalog import CODE_FORBIDDEN, Capability
 from app.services.db_admin import migration_facts, migration_progress, migration_results
@@ -364,6 +365,7 @@ class ManagedMigrationController:
                         object_type=st.object_type,
                         object_name=st.object_name,
                         destructive=st.destructive,
+                        op_group=st.op_group,
                     )
                     for st in manifests.get(r.id, [])
                 ),
@@ -492,6 +494,10 @@ class ManagedMigrationController:
         ``_reconcile_plan``). Con ``reconcilable_with_force`` la SPA tiene que ofrecer el
         botón igual: el endpoint acepta esa reconciliación con ``force=true``. Mirar solo
         ``reconcilable`` escondía la única salida automática que había.
+
+        ``reason_code`` es la misma decisión que ``reason`` pero como código del catálogo de
+        recuperación (lo consume ``actions[]`` de la pantalla de recuperación); una versión que
+        ya no existe en el blueprint no tiene manifiesto, así que cae en ``no_manifest``.
         """
         plan = cls._reconcile_plan(spec, engine, row) if spec is not None else None
         return {
@@ -509,6 +515,7 @@ class ManagedMigrationController:
                     else "la migración ya no existe en el blueprint"
                 )
             ),
+            "reason_code": plan["reason_code"] if plan else recovery_codes.REASON_NO_MANIFEST,
             "statements_to_undo": plan["count"] if plan else 0,
         }
 
@@ -1033,7 +1040,7 @@ class ManagedMigrationController:
 
         # ROB1 — cuarentena: una migración fallida previa pudo dejar la BD en estado
         # parcial (DDL no transaccional en MySQL). Se exige inspección + force=true.
-        self._guard_quarantine(db_id, quarantined, force, dry_run)
+        self._enforce_quarantine(db_id, quarantined, force, dry_run)
 
         if dry_run:
             return self._dry_run_plan(
@@ -1339,17 +1346,93 @@ class ManagedMigrationController:
             return []
         return [s.version for s in specs if s.capture_selects]
 
+    def _latest_failure(self, db_id: int) -> dict | None:
+        """
+        Último evento fallido del historial de la BD, abreviado, o ``None`` si no hay.
+
+        Es la forma que viaja en el 409 de cuarentena y en ``results[]`` del apply-all
+        (``version``, ``error``, ``error_code``, ``request_id``). Una BD en ``status=error`` por
+        clonado, collation o alta no tiene eventos de migración fallidos: ahí devuelve ``None``
+        y quien llama no debe afirmar que la causa fue una migración.
+        """
+        session = self._session()
+        try:
+            return self._failure_summary(self._latest_failed_event(session, db_id))
+        finally:
+            session.close()
+
+    @classmethod
+    def _latest_failed_event(cls, session, db_id: int) -> dict | None:
+        """
+        El último evento fallido COMPLETO (forma de ``_public_event``), o ``None``.
+
+        Es la única lectura de «qué falló por última vez»: la cuarentena (vía
+        ``_latest_failure``) y la pantalla de recuperación la comparten, y pasa por el mismo
+        saneado que ``history()``, así que no expone nada que ese endpoint no exponga ya.
+        """
+        row = (
+            cls._history_query(session, db_id)
+            .filter(DatabaseMigrationHistory.status == MigrationStatus.failed)
+            .order_by(*cls._HISTORY_ORDER)
+            .first()
+        )
+        return cls._public_event(*row) if row is not None else None
+
     @staticmethod
-    def _guard_quarantine(db_id: int, quarantined: bool, force: bool, dry_run: bool) -> None:
+    def _failure_summary(event: dict | None) -> dict | None:
+        """Proyección abreviada de un evento público: lo que cabe en un 409 o en un ítem del lote."""
+        if event is None:
+            return None
+        return {
+            key: event[key]
+            for key in ("version", "version_name", "error", "error_code", "request_id")
+        }
+
+    @staticmethod
+    def _guard_quarantine(
+        db_id: int,
+        quarantined: bool,
+        force: bool,
+        dry_run: bool,
+        last_failure: dict | None = None,
+    ) -> None:
+        """Rechaza aplicar sobre una BD en cuarentena sin ``force``. Pura: no lee nada."""
+        if not quarantined or force or dry_run:
+            return
+        cause = (
+            f" Último fallo: versión {last_failure['version'] or '?'}"
+            f" — {last_failure['error'] or 'sin detalle'}."
+            if last_failure
+            else ""
+        )
+        raise AppHttpException(
+            message=(
+                "La BD está en cuarentena por un fallo de migración previo."
+                f"{cause} Inspeccione el estado real y reintente con force=true."
+            ),
+            status_code=409,
+            public_context={
+                "code": recovery_codes.CODE_DATABASE_QUARANTINED,
+                "last_failure": last_failure,
+            },
+            context={"managed_database_id": db_id, "required": "force=true"},
+        )
+
+    def _enforce_quarantine(
+        self, db_id: int, quarantined: bool, force: bool, dry_run: bool
+    ) -> None:
+        """``_guard_quarantine`` + la causa, que solo se lee cuando va a rechazar.
+
+        El hint es best-effort: un fallo leyendo el historial nunca debe tapar el 409 que
+        protege a la BD.
+        """
+        last_failure = None
         if quarantined and not force and not dry_run:
-            raise AppHttpException(
-                message=(
-                    "La BD está en cuarentena por un fallo de migración previo. "
-                    "Inspeccione el estado real y reintente con force=true."
-                ),
-                status_code=409,
-                context={"managed_database_id": db_id, "required": "force=true"},
-            )
+            try:
+                last_failure = self._latest_failure(db_id)
+            except Exception:  # noqa: BLE001
+                logger.exception("No se pudo leer el último fallo de la BD %s", db_id)
+        self._guard_quarantine(db_id, quarantined, force, dry_run, last_failure)
 
     @staticmethod
     def _assert_target_version_exists(
@@ -2484,7 +2567,9 @@ class ManagedMigrationController:
 
         ``reason`` se puebla SIEMPRE que no sea ``reconcilable``, incluido el estado del
         medio: viaja al frontend en ``partial_application[]`` y es lo único que le dice al
-        operador por qué la vía normal no está disponible.
+        operador por qué la vía normal no está disponible. ``reason_code`` es su versión como
+        código cerrado (``migration_recovery_catalog``), y se puebla solo cuando NO hay nada que
+        ejecutar: con reversos parciales la reconciliación sigue disponible con ``force``.
         """
         runner = MigrationRunner()
         manifest = runner.usable_manifest(spec, engine)
@@ -2499,6 +2584,7 @@ class ManagedMigrationController:
                     "(migración escrita a mano o SQL editado): no se puede saber qué "
                     "reverso corresponde a cada sentencia aplicada"
                 ),
+                "reason_code": recovery_codes.REASON_NO_MANIFEST,
                 "count": 0, "unreversible": [], "unconfirmed": [], "inverses": [],
             }
         if len(manifest) != total:
@@ -2509,6 +2595,7 @@ class ManagedMigrationController:
                     f"el checkpoint habla de {total} sentencias y el manifiesto tiene "
                     f"{len(manifest)}: no coinciden, no se reconcilia a ciegas"
                 ),
+                "reason_code": recovery_codes.REASON_MANIFEST_MISMATCH,
                 "count": 0, "unreversible": [], "unconfirmed": [], "inverses": [],
             }
         # Sentencias efectivamente aplicadas (1..applied), en orden INVERSO.
@@ -2558,11 +2645,34 @@ class ManagedMigrationController:
                     )
                 )
             ),
+            # Solo cuando no hay NADA que ejecutar: con reversos parciales la acción sigue
+            # disponible (con force), así que no hay razón de bloqueo que informar.
+            "reason_code": (
+                recovery_codes.REASON_NO_REVERSES if unreversible and not inverses else None
+            ),
             "count": len(inverses),
             "unreversible": unreversible,
             "unconfirmed": unconfirmed,
             "inverses": inverses,
         }
+
+    @staticmethod
+    def _partial_row_to_reconcile(
+        incomplete: list[dict], specs_by_id: dict[int, MigrationSpec]
+    ) -> dict:
+        """
+        El checkpoint incompleto que ``reconcile_partial`` deshace: el de la versión MÁS ALTA,
+        que es la última que se intentó aplicar. La pantalla de recuperación usa la misma
+        elección para describir el avance, así que lo que muestra es lo que el botón va a hacer.
+        ``incomplete`` no puede venir vacío.
+        """
+        return max(
+            incomplete,
+            key=lambda r: version_sort_key(
+                specs_by_id[r["model_migration_id"]].version
+                if r["model_migration_id"] in specs_by_id else "0"
+            ),
+        )
 
     def reconcile_partial(
         self,
@@ -2605,16 +2715,7 @@ class ManagedMigrationController:
                 context={"managed_database_id": db_id},
             )
         by_id = {s.id: s for s in specs}
-        # La versión MÁS ALTA primero: es la última que se intentó aplicar.
-        rows = sorted(
-            incomplete,
-            key=lambda r: version_sort_key(
-                by_id[r["model_migration_id"]].version
-                if r["model_migration_id"] in by_id else "0"
-            ),
-            reverse=True,
-        )
-        row = rows[0]
+        row = self._partial_row_to_reconcile(incomplete, by_id)
         spec = by_id.get(row["model_migration_id"])
         if spec is None:
             raise AppHttpException(
@@ -3301,7 +3402,7 @@ class ManagedMigrationController:
         item["environment_slug"] = policy[1] if policy else None
         try:
             quarantined = status == ProvisionStatus.error
-            self._guard_quarantine(db_id, quarantined, force, dry_run)
+            self._enforce_quarantine(db_id, quarantined, force, dry_run)
             if dry_run:
                 plan = self._dry_run_plan(
                     db_id, name, server_id, target, slug, specs, target_version,
@@ -3350,7 +3451,12 @@ class ManagedMigrationController:
             # respuesta HTTP) no existe: la ruta responde 200 con los ítems adentro. Sin
             # este campo el cliente vuelve a matchear prosa con expresiones regulares.
             item["error_code"] = (exc.public_context or {}).get("code")
-            if item["error_code"] == ecodes.CODE_DESTRUCTIVE_BLOCKED:
+            if item["error_code"] == recovery_codes.CODE_DATABASE_QUARANTINED:
+                # La causa ya la leyó ``_enforce_quarantine`` para el 409: se copia tal cual para
+                # que el modal del lote la muestre sin otra llamada. ``None`` si la cuarentena no
+                # vino de una migración (clonado, collation, alta).
+                item["last_failure"] = (exc.public_context or {}).get("last_failure")
+            elif item["error_code"] == ecodes.CODE_DESTRUCTIVE_BLOCKED:
                 item["blocked_by"] = list(
                     (exc.public_context or {}).get("blocked_versions") or []
                 )
@@ -3472,54 +3578,73 @@ class ManagedMigrationController:
                     status_code=404,
                     context={"managed_database_id": db_id},
                 )
-            q = (
-                session.query(DatabaseMigrationHistory, ModelMigration.version)
-                .outerjoin(
-                    ModelMigration,
-                    ModelMigration.id == DatabaseMigrationHistory.model_migration_id,
-                )
-                .filter(DatabaseMigrationHistory.managed_database_id == db_id)
-            )
+            q = self._history_query(session, db_id)
             total = q.count()
-            rows = (
-                q.order_by(
-                    DatabaseMigrationHistory.applied_at.desc(),
-                    DatabaseMigrationHistory.id.desc(),
-                )
-                .limit(limit)
-                .offset(offset)
-                .all()
-            )
-            items = []
-            for h, version in rows:
-                # Saneado al LEER, no solo al escribir: las filas previas a
-                # ``engine_error_catalog`` guardaron el texto crudo del motor (con valores de
-                # filas) y no se reescriben con una migración. ``from_text`` es idempotente,
-                # así que sobre una fila ya saneada no cambia nada.
-                pub = engine_error_catalog.from_text(h.error)
-                items.append({
-                    "id": h.id,
-                    "managed_database_id": h.managed_database_id,
-                    "model_migration_id": h.model_migration_id,
-                    # La CONGELADA gana sobre la del join: el join resuelve la versión
-                    # ACTUAL, que un renumerado pudo haber movido después del evento. El
-                    # fallback cubre las filas previas a la columna.
-                    "version": h.applied_version or version,
-                    "applied_at": h.applied_at,
-                    "status": h.status.value if hasattr(h.status, "value") else h.status,
-                    "error": pub.message if pub else None,
-                    "error_code": pub.code if pub else None,
-                    "execution_ms": h.execution_ms,
-                    "direction": h.direction,
-                    "applied_checksum": h.applied_checksum,
-                    "actor_type": h.actor_type,
-                    "actor_id": h.actor_id,
-                    "actor_username": h.actor_username,
-                    "request_id": h.request_id,
-                })
-            return items, total
+            rows = q.order_by(*self._HISTORY_ORDER).limit(limit).offset(offset).all()
+            return [self._public_event(*row) for row in rows], total
         finally:
             session.close()
+
+    #: Orden del historial: más reciente primero, con el id como desempate determinista.
+    _HISTORY_ORDER = (
+        DatabaseMigrationHistory.applied_at.desc(),
+        DatabaseMigrationHistory.id.desc(),
+    )
+
+    @staticmethod
+    def _history_query(session, db_id: int):
+        """
+        Eventos de UNA BD con la versión y el nombre ACTUALES de su migración (outerjoin).
+
+        El join es solo el fallback de las filas previas a ``applied_version``/``applied_name``;
+        sin orden ni límite, para que ``history()``, la recuperación y el último fallo elijan
+        los suyos sobre la misma consulta.
+        """
+        return (
+            session.query(DatabaseMigrationHistory, ModelMigration.version, ModelMigration.name)
+            .outerjoin(
+                ModelMigration,
+                ModelMigration.id == DatabaseMigrationHistory.model_migration_id,
+            )
+            .filter(DatabaseMigrationHistory.managed_database_id == db_id)
+        )
+
+    @staticmethod
+    def _public_event(
+        event: DatabaseMigrationHistory, current_version: str | None, current_name: str | None
+    ) -> dict:
+        """
+        Un evento del historial en su forma PÚBLICA. Única fuente del saneado del historial:
+        la usan ``history()``, los intentos de la recuperación y el último fallo.
+
+        Saneado al LEER, no solo al escribir: las filas previas a ``engine_error_catalog``
+        guardaron el texto crudo del motor (con valores de filas) y no se reescriben con una
+        migración. ``from_text`` es idempotente, así que sobre una fila ya saneada no cambia
+        nada. Versión y nombre CONGELADOS ganan sobre los del join: el join resuelve los
+        ACTUALES, que un renumerado o un renombrado pudieron mover después del evento.
+        """
+        public = engine_error_catalog.from_text(event.error)
+        status = event.status
+        return {
+            "id": event.id,
+            "managed_database_id": event.managed_database_id,
+            "model_migration_id": event.model_migration_id,
+            "version": event.applied_version or current_version,
+            "version_name": event.applied_name or current_name,
+            "applied_at": event.applied_at,
+            "status": status.value if hasattr(status, "value") else status,
+            "error": public.message if public else None,
+            "error_code": public.code if public else None,
+            "execution_ms": event.execution_ms,
+            "direction": event.direction,
+            "applied_checksum": event.applied_checksum,
+            "failed_statement_index": event.failed_statement_index,
+            "engine_version": event.engine_version,
+            "actor_type": event.actor_type,
+            "actor_id": event.actor_id,
+            "actor_username": event.actor_username,
+            "request_id": event.request_id,
+        }
 
     # ------------------------------------------------------------------ #
     # Persistencia de resultados                                          #
@@ -3544,10 +3669,14 @@ class ManagedMigrationController:
         ``applied_version`` y ``applied_checksum`` se congelan acá: la FK a ``model_migrations``
         resuelve la versión ACTUAL (que un renumerado mueve) y el checksum VIGENTE (que una
         edición recalcula), así que ninguno de los dos sirve para saber qué corrió realmente.
+        Por lo mismo se congelan ``applied_name`` (un renombrado lo mueve), la sentencia en la
+        que murió el intento (el checkpoint que la sabe se borra al recuperar la BD) y la versión
+        del motor que el runner leyó de su propia conexión.
         """
         if not results:
             return
         checksums = {s.id: s.checksum for s in (specs or [])}
+        names = {s.id: s.name for s in (specs or [])}
         actor_id, actor_username = identity_of(admin)
         actor_type = actor_type_of(admin)
         try:
@@ -3568,6 +3697,9 @@ class ManagedMigrationController:
                         direction=direction,
                         applied_version=r.version,
                         applied_checksum=checksums.get(r.migration_id),
+                        applied_name=names.get(r.migration_id),
+                        failed_statement_index=r.failed_at_statement_index,
+                        engine_version=r.engine_version,
                         actor_type=actor_type,
                         actor_id=actor_id,
                         actor_username=actor_username,

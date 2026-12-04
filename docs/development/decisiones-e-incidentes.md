@@ -3093,3 +3093,249 @@ Reutilizarlo dentro de ese flujo anula el guard anti-TOCTOU (ver `export_control
 
 El abort bajo lock se probó con un runner sin motor (`_prepared` y `_read_current` sustituidos); no se reprodujo la
 carrera real contra MySQL/PostgreSQL.
+
+## Recuperación de una BD con migración fallida: un diagnóstico que no toca el motor
+
+**Síntoma.** Un `apply` fallido dejaba la BD en `status=error` con un 409 que decía "en cuarentena por un fallo
+previo" sin decir cuál. Para encontrar la causa había que recorrer job → BD → historial, y la información para
+decidir la salida (avance del checkpoint, manifiesto, reversos, estado de las demás BDs) estaba repartida en cuatro
+endpoints. El operador terminaba en el anti-patrón documentado arriba (`stamp --force` + `rollback`).
+
+**Decisión.** `GET /managed-databases/{id}/migrations/recovery` (`MigrationRecoveryController`) junta todo en una
+lectura, y las reglas viven en un módulo puro (`app/services/db_admin/migration_recovery.py`). El 409 de cuarentena y
+los ítems del apply-all llevan `last_failure` en `public_context` / en el ítem.
+
+**No hay endpoint compuesto ("recuperar").** Cada paso de la salida (reconciliar, corregir el SQL, stamp, aplicar)
+ya es un endpoint con su propia confirmación: `reconcile-partial` exige re-escribir la versión, el `PATCH` de una
+versión vigente pide dos factores, el rollback tiene su doble intención. Un endpoint que los encadenara tendría que
+heredar todas esas confirmaciones o saltárselas, y la segunda opción es exactamente el atajo que esos guards existen
+para impedir. Además, entre paso y paso el operador TIENE que mirar el resultado (el `dry_run` de la reconciliación
+lista reversos que borran datos): automatizar la secuencia esconde el único punto de decisión.
+
+**`force` no salta sentencias.** `apply?force=true` sobre una BD en cuarentena solo levanta el bloqueo: el runner
+retoma desde el checkpoint y REINTENTA la sentencia que falló. Presentarlo como "saltar la sentencia" haría creer que
+una corrección no hace falta, y el reintento falla igual. La única operación que salta sentencias es stampear la
+versión fallida (`mark_failed_version`), y por eso está deshabilitada (abajo).
+
+**El diagnóstico no abre conexión al motor.** Es lo que se consulta justo cuando algo salió mal, y el motor destino
+puede ser lo que está fallando (caído, sin credencial, bloqueado por el propio DDL a medias). Una pantalla de
+recuperación que depende del motor no carga en el peor momento. Todo sale de la BD del gateway: inventario, historial,
+checkpoint y manifiesto. El costo es fijo respecto del tamaño del parque (las BDs del blueprint se leen en una consulta
+con sus joins y la versión del motor por servidor en otra; `tests/test_api_migration_recovery.py` lo fija).
+
+**Por eso `engine_version`, `failed_statement_index` y `applied_name` se congelan en el historial** (migración
+`e6a8c0d2f4b7`). El checkpoint que sabe "murió en la sentencia 3 de 7" se borra con un stamp con `force` o una
+reconciliación completa; la versión del motor solo se podría releer conectando; y el nombre del join es el actual. La
+versión del motor sale de `dialect.server_version_info` de la conexión que el runner ya tenía abierta (sin consulta
+extra) y se normaliza con `public_engine_version`: el historial no guarda la cadena cruda de `VERSION()`, que delata
+el empaquetado del servidor.
+
+**`verification: "not_checked"` en cada sentencia.** El gateway sabe qué registró el checkpoint, no qué objetos existen
+hoy en el esquema real (alguien pudo haber arreglado a mano, o el DDL pudo haber quedado a medias dentro de una sola
+sentencia multi-cláusula). Afirmar "aplicada" como hecho del esquema sería mentir; el campo deja explícito que no se
+comprobó y existe desde ya para que el contrato no cambie el día que se implemente la lectura por objeto.
+
+**`mark_failed_version` está deshabilitado (`schema_not_verified`).** Stampear la versión que falló afirma que todas sus
+sentencias corrieron. Solo es correcto si el esquema real ya tiene cada objeto, y comprobarlo exige justamente la
+lectura por objeto que no existe. Sin ella, el stamp convierte un estado parcial conocido en uno falso: el siguiente
+rollback ejecutaría reversos de lo que nunca corrió (el anti-patrón de arriba). Se habilita cuando exista esa lectura.
+
+**`reason_code` en `_reconcile_plan`.** `actions[].blocked_reason` necesita el motivo como código, y el plan ya decidía
+el motivo (en prosa, para `/status`). Derivar el código de nuevo en la pantalla duplicaría la regla de "manifiesto
+desalineado"; el plan devuelve las dos formas desde el mismo punto. `no_reverses` cubre el caso que el contrato
+original no preveía: manifiesto alineado pero ninguna sentencia aplicada tiene reverso.
+
+**`clear_state` se bloquea mientras `reconcile` esté disponible (`reconcile_first`) y sin versión anterior
+(`no_previous_version`).** Esas dos reglas las imponía primero la SPA (el interruptor de `force` del stamp) y la guía de
+acciones las repetía en el cliente: la pantalla y el texto para la IA dependían de que ambas copias coincidieran. Viven
+ahora en `compute_actions`, la única fuente: el stamp a la versión anterior no deshace nada y dejaría las sentencias ya
+corridas en la BD, así que mientras exista la vía que sí deshace no se ofrece. La BD sin ninguna versión aplicada (falló la
+primera) no tiene a dónde apuntar el stamp; ahí la salida es corregir el SQL y reintentar con `force` desde el banner de
+cuarentena de siempre.
+
+### Lo que NO se verificó
+
+La migración `e6a8c0d2f4b7` se probó con `Operations` de Alembic sobre SQLite, no contra MySQL/MariaDB/PostgreSQL. La
+lectura de `server_version_info` se probó con conexiones simuladas: no se confirmó contra un MariaDB real con el prefijo
+`5.5.5-` ni contra PostgreSQL. La lectura del esquema real por objeto no existe.
+
+## El guard de edición de una versión aplicada: orden, corte por servidor y qué NO se cambia
+
+**Incidente.** Corregir una deriva de esquema (una columna que ya existía en UNA base) intentando editar el SQL de una
+versión aplicada en 10 bases dejó al operador bloqueado: el `PATCH` de `update_migration` esperaba ~90 s (un connect
+timeout de 10 s por cada base de un servidor caído, en serie), y aun confirmando habría terminado en otro 409.
+
+**1. El avance parcial se revisa ANTES de leer los motores** (`_reject_partial_progress`, en el `PATCH` y en
+`preview_sql_edit`). Sale de la BD del gateway y su veredicto no depende de lo que digan las bases. Antes iba después de
+`_still_applied_live`: con checkpoints incompletos el operador pagaba la lectura en vivo completa para recibir un 409
+que ya se podía responder, y el preview emitía un `confirm_token` que el PATCH rechazaba.
+
+**2. Un servidor que no responde se paga una sola vez por recorrido** (`_still_applied_live` y
+`_blueprint_database_states`, con `remote_engine.SERVER_UNREACHABLE_CODES`). Tras el primer error de conexión a nivel
+servidor (2002/2003/2005, 08001/08006), las demás BDs de ese servidor quedan `unreadable` sin reconectar. El veredicto es
+idéntico al de antes —todas iban a fallar y «ilegible» bloquea (fail-closed)—; solo llega antes. El conjunto es cerrado y
+NO incluye 2013/57014 (timeouts de sentencia, pueden ser de una sola BD) ni 1045/28P01 (credencial, no servidor).
+
+**Lo que NO se cambió, y por qué.**
+- **La lectura en vivo no se reemplaza por un flag guardado ni por una caché con TTL.** Guardar el congelamiento «una
+  sola vez» fue el bug anterior (ver «El historial NO congela una versión»): el historial es un log de eventos y un
+  rollback no lo revoca. Una caché de «no congelada» con TTL dejaría editar sin rastro de divergencia a una base que
+  aplica la versión dentro de la ventana. Lo único seguro de guardar es lo que ya se guarda (`model_version`).
+- **No se paraleliza la lectura** (la sesión de SQLAlchemy no es thread-safe y `current_http_identifier` no se propaga a
+  los hilos): el corte por servidor ya elimina el costo que dolía.
+- **No se recomienda `PREPARE`/`SET` para volver idempotente el SQL de una versión.** Dependen del estado de sesión, que un
+  resume pierde (`migration_progress`), y esconden la deriva.
+
+**Límite conocido.** El guard no ve bases clonadas: heredan `model_version` pero no historial, y el historial es el primer
+filtro.
+
+**La salida correcta para una deriva es reconciliar la BASE, no editar la versión compartida.** «Editar igual…» marca la
+versión como divergente de forma permanente (`sql_diverged`) para todas las bases que ya la aplicaron, sin corregir
+ninguna. El primitivo que falta —verificar el objeto contra el esquema real y avanzar el checkpoint sentencia a
+sentencia— está pendiente; mientras tanto se corrige la deriva en la base (quitar el objeto y reaplicar con `force`).
+
+## Consultas del listado de versiones y del apply-all: qué se pide a la base
+
+- **`list_migrations` ya no carga SQL.** `ModelMigration` trae cinco `LONGTEXT` (hasta 256 KB cada uno) y el resumen no los
+  usa: la consulta pide columnas (`_SUMMARY_COLUMNS`), las tres insignias `has_*` salen de `IS NOT NULL` en la base y los
+  hechos del SQL (siembra, COLLATE forzado, destructiva) se memoizan por `checksum` (`migration_facts.cached_quick_facts`).
+  El checksum es estrictamente más fino que el `up_sql`: si no cambió, el SQL tampoco. Solo las filas con checksum
+  desconocido traen su `up_sql`, en una consulta. `quick_facts` ya memoizaba por texto, pero solo hasta 64 KB y a cambio de
+  cargar el texto para tener la clave.
+- **`_resolve_derived` (canales)** pedía filas completas para armar un mapa versión→id, por cada canal y, en la matriz, por
+  cada blueprint. Ahora `(version, id)`.
+- **`migration_apply_jobs.results` pasó de `TEXT` a `LONGTEXT` (migración `f7b9d1e3a5c8`).** Acumula un ítem por base
+  terminada con el resultado de TODAS las versiones aplicadas a esa base: una base nueva con 158 versiones son ~36 KB, así
+  que dos bases nuevas en un mismo job rebasaban los 64 KB, el `UPDATE` fallaba (1406 con `sql_mode` estricto) y el job
+  moría a la mitad sin procesar las bases restantes. `list_jobs` además hace `defer(results)`: el polling cada 5 s lo traía
+  completo para descartarlo. El `downgrade` no revierte el ensanche (volver a `TEXT` perdería datos).
+- **Frontend:** `fetchAllModelMigrations` pide la página 1 y el resto en paralelo (antes ⌈versiones/50⌉ viajes en serie), y
+  la pantalla de migraciones de una base solo carga el catálogo completo cuando hay algo que decidir con él (diálogo del
+  stamp abierto o versiones pendientes).
+
+### Lo que NO se verificó
+La migración `f7b9d1e3a5c8` se probó con `Operations` de Alembic sobre SQLite y generando el SQL de MySQL en modo
+offline (comprueba `LONGTEXT` y que el `COMMENT` se conserve), no contra un MySQL/MariaDB real. No se midió el tiempo real
+por página del listado de versiones: el efecto esperado sale de lo que se deja de pedir, no de un cronómetro.
+
+## Verificación contra el esquema real: una acción aparte, solo lectura y honesta sobre sus límites
+
+**Por qué existe.** Una deriva (una columna creada a mano en UNA base) hacía fallar el `ADD COLUMN` de una versión
+aplicada en otras 10. El diagnóstico no podía decir si el objeto ya existía porque no abre conexión al motor, y las salidas
+disponibles (limpiar el estado, editar el SQL compartido) o volvían a fallar o marcaban divergentes a las demás bases.
+
+**Aparte y explícita (`POST .../recovery/verify`), no dentro del `GET`.** El diagnóstico sigue sin tocar el motor: es lo que se
+mira cuando el motor puede ser lo que falla. La verificación es una acción con capacidad (`blueprints.apply`, porque usa la
+credencial privilegiada), `10/minute` y auditada.
+
+**La lectura la hace el gateway, no el MCP.** El MCP filtra por «cerrada a agentes» (`target_resolution`) y una base cerrada
+devuelve 403; el gateway administra la base y no tiene ese filtro. Solo `SELECT` sobre `INFORMATION_SCHEMA`, con el nombre de
+tabla como parámetro enlazado (viene de SQL de blueprint: nunca se concatena), una consulta por tabla.
+
+**Las sentencias salen de `MigrationRunner.statement_lists`**, la misma fuente que el checkpoint y la reanudación: el `seq` de
+cada resultado ES el índice del checkpoint, con o sin manifiesto. Un splitter propio habría podido numerar distinto.
+
+**`present_same` significa «lo comparado coincide», no «idéntico».** Cada resultado trae `compared` y `not_compared`. No se
+compara la posición de la columna (`AFTER`), los índices y claves foráneas de un `CREATE TABLE` ni el charset de tabla. Lo que no
+se sabe comprobar es `not_verifiable` con su razón y NUNCA se trata como presente. `ALTER … MODIFY … ENUM … ALGORITHM=INSTANT`
+lo degrada sqlglot a `Command`, así que se lee a mano y solo se acepta un `ENUM` de una sola acción, comparando la lista completa
+y en orden (un valor nuevo se agrega siempre al final y una lista distinta reinterpreta filas sin error).
+
+**Solo MySQL/MariaDB.** En PostgreSQL todo es `not_verifiable`/`unsupported_engine`: el tipo sale de `str(c["type"])` y no hay
+`format_type`, así que afirmar «misma definición» sería adivinar.
+
+### Lo que NO se verificó
+Las consultas a `INFORMATION_SCHEMA` y el `SET SESSION TRANSACTION READ ONLY` se probaron con una conexión simulada, no contra
+un MySQL/MariaDB real. La normalización de tipos (ancho de enteros en MySQL 8.0.19+ vs MariaDB, `COLUMN_DEFAULT` entrecomillado
+en MariaDB) sale de la documentación de los motores y del código, no de una comparación contra una base real: el primer uso real
+en staging debe confirmarla.
+
+## Cerrar una deriva: dar por hecha una sentencia y dar por aplicada la versión, siempre reverificando
+
+**Por qué dos acciones nuevas y no `stamp` ni editar el SQL.** `apply?force` REINTENTA la sentencia que falló (no la salta), así
+que una deriva —el objeto ya estaba— la hace fallar siempre en el mismo punto. `stamp` con `force` borra TODOS los checkpoints
+(destruye lo que se quiere conservar) y afirma lo que se le dice. Editar el SQL compartido de una versión aplicada en N bases no
+corrige ninguna y marca la versión como divergente de forma permanente.
+
+**`skip-statement` avanza el checkpoint SIN ejecutar, y el servidor lo comprueba.** No se fía de la confirmación del operador:
+dentro del advisory lock del apply (`runner.advisory_lock`, la misma clave por BD) relee el checkpoint y el esquema real y solo
+avanza si la sentencia está `present_same`. `record_statement` no toma lock por sí mismo y competiría con un `apply` en curso, de
+ahí el lock y la relectura bajo él. La auditoría de intención va antes de mutar (fail-closed), como `reconcile_partial`.
+
+**La última sentencia queda fuera (`last_statement`).** Con el checkpoint en `last == total`, `_resolve_resume_offset` devuelve 0
+y el apply reejecutaría TODA la versión. Para ese caso la salida es `mark-applied`, que da la versión entera por aplicada.
+
+**`mark-applied` delega en el `stamp` existente** (con `force`) tras exigir `present_same` en TODAS las sentencias y sin truncado.
+La comprobación y el stamp no son atómicos (el stamp toma su propio lock); se acepta porque lo comprobado es el esquema que la
+persona acaba de ver y una carrera exigiría que alguien lo cambie en ese instante.
+
+**La disponibilidad en `actions[]` no es una afirmación sobre el esquema.** El diagnóstico no abre conexión, así que
+`skip_statement` y `mark_failed_version` solo dicen «se pueden intentar» (cuarentena, motor soportado, hay una sentencia
+siguiente). Quien decide es la verificación del servidor, que rechaza con su razón. `schema_not_verified` deja de ser una razón
+del servidor.
+
+**Límite conocido (v1):** `skip-statement` no cubre la sentencia 1 sin checkpoint previo (falló la primera): ahí no hay avance que
+mover y el diagnóstico responde `no_partial_progress`.
+
+### Lo que NO se verificó
+Las dos acciones se probaron con una conexión y un advisory lock simulados, no contra un MySQL/MariaDB real ni con un `apply`
+concurrente real. Que `GET_LOCK` serialice de verdad `skip-statement` contra un `apply` en curso se infiere del código del runner,
+no se midió.
+
+## El panel de recuperación: SQL a la vista y listas que no crecen con el parque
+
+**El SQL de la versión que falló tiene que verse en el panel.** `statements[]` salía vacío en una versión sin manifiesto
+(las escritas a mano), justo el caso del incidente. Ahora se numera con `MigrationRunner.statement_lists` —la misma fuente
+del checkpoint, no un splitter propio— y no abre conexión. Es seguro exponer el SQL completo porque `blueprints.read` ya lo
+devuelve en el detalle de la versión; se recorta a 8000 caracteres por sentencia (una baseline trae sentencias de decenas de
+KB) y a 200 sentencias, y la respuesta dice cuándo recortó.
+
+**El diagnóstico no trae todas las bases del blueprint.** Traía la lista entera y crecía con cada base. Ahora trae las 20 más
+relevantes y el resumen; la lista completa se pide aparte (`.../recovery/databases`), paginada y filtrable. Se filtra y pagina
+en memoria sobre UNA consulta del inventario: el estado de cada base se deriva (estado + versión + última del blueprint) y no
+es una columna, así que filtrar en SQL exigiría duplicar la regla. Es barato hasta miles de bases; si algún día no lo fuera,
+la salida es materializar el estado, no mover la regla.
+
+**El avance guardado puede ir atrasado, y la verificación lo dice (`beyond_checkpoint`).** El DDL de MySQL/MariaDB se confirma
+solo: si una versión falla en la sentencia N, un intento previo pudo dejar aplicadas más de las que registró. Una sentencia
+posterior ya presente en el esquema real delata ese atraso; la pantalla avisa en vez de dejar que se dé por pendiente algo que ya
+está.
+
+### Lo que NO se verificó
+La numeración sin manifiesto y la cobertura nueva de la verificación (`MODIFY` general, `ADD INDEX`) se probaron con
+conexiones simuladas y SQL de ejemplo, no contra el SQL real de todos los blueprints ni contra un MariaDB/MySQL real.
+
+## La barra de actividad: una consulta por tipo, `pending` solo donde es «en cola» y nada de estado en el cliente que el backend ya sepa
+
+**Problema.** Varias vistas ejecutan algo sobre bases y cada una pintaba el avance de SU operación dentro de la página: al hacer scroll o
+navegar, se perdía. No había forma de ver «qué se está ejecutando» desde otra pantalla.
+
+**`GET /operations/active` agrega los jobs en segundo plano** (apply-all, clonado y lote, exportación, conversión de collation) con UNA
+consulta por tabla, solo estados vivos, tope por tipo y columnas proyectadas (`results`, `progress`, `error` y los tokens de confirmación
+no se tocan). Se agrega por JOB y no por lote: el estado de un lote de collation se calcula perezosamente al leerlo y puede decir `running`
+con todos sus jobs terminados; el de clonado sale de sus hijos. Un lote de clonado se muestra como agrupador y sus hijos no se listan aparte.
+
+**`pending` solo cuenta donde significa «en cola».** En clonado, exportación y collation (job), `pending` es también el PLAN recién creado y
+sin ejecutar, y `execute` no deja marca que los distinga (no fija `started_at`; lo hace el worker al reclamar). Contarlo llenaría la barra de
+planes abandonados para siempre, así que ahí solo cuenta `running`. Apply-all y lotes nacen ya encolados: ahí `pending` es cola de verdad.
+Distinguirlo del todo exigiría una columna nueva (`queued_at`) y tocar tres controladores: no se hizo.
+
+**`stalled` es un aviso, no un cierre.** No hay detección de «colgado» en caliente (el barrido de huérfanos solo corre al arrancar), así que un
+job huérfano dentro de un proceso vivo se vería activo para siempre. El latido es `updated_at`; pasados 10 minutos sin cambios se marca
+`stalled` y la barra lo dice. No cambia estados ni cancela: un umbral fijo no puede decidir que un clonado de una base enorme murió.
+
+**Permisos: la lectura de cada tipo, y nada más.** El endpoint pide solo sesión y devuelve los tipos cuya capacidad de LECTURA tiene la
+persona (la misma que ya exige su listado o detalle). Los listados por tipo ya son globales para quien tiene la capacidad: el agregado no lo
+amplía. Los datos del job de destino (nombres de base) son los que esas pantallas ya muestran.
+
+**Las operaciones síncronas se leen del `meta` de la mutación, sin registro propio.** Apply, rollback, stamp, reconciliar, verificar y
+provisionar son una petición que bloquea: el backend no las puede listar. TanStack Query ya sabe qué mutaciones están en vuelo
+(`useMutationState`), y una que termina, falla o se desmonta sale sola. Se etiquetan con `operationMeta(...)`; un dry run se excluye con
+`ignoreWhen`. No tienen avance real: la barra dice «en curso en el motor» desde cuándo. Limitación: solo viven mientras la pestaña que
+lanzó la petición sigue abierta (recargar la pierde); los jobs sí sobreviven a recargar.
+
+### Lo que NO se verificó
+El polling adaptativo (5 s con actividad, 60 s sin ella, en pausa con la pestaña oculta) y el `sticky` bajo la barra superior se probaron en
+pruebas de componente, no en un navegador. No se midió el costo de la consulta con muchas filas vivas. Las operaciones síncronas etiquetadas
+son las de migraciones, recuperación y provisión; otras (borrar una base, credenciales de datos) no se etiquetaron.
+

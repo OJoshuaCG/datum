@@ -31,7 +31,7 @@ import re
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -94,6 +94,9 @@ class ManifestStatement:
     object_type: str | None = None
     object_name: str | None = None
     destructive: bool = False
+    # Grupo atómico del cambio lógico (ver el modelo). Solo informativo para el runner; la
+    # pantalla de recuperación lo muestra para que se vea qué sentencias van juntas.
+    op_group: str | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +158,38 @@ class MigrationResult:
     # ``status == "failed"``. ``error`` es el texto SANEADO (sin valores de filas); el crudo
     # queda solo en el log con el Request ID.
     error_code: str | None = None
+    # Versión NUMÉRICA del motor sobre la que corrió (``mayor.menor.parche``), leída de la
+    # conexión que el runner ya tenía abierta (ver ``_engine_version_of``). ``None`` si no se
+    # pudo leer: nunca se abre una conexión extra para obtenerla.
+    engine_version: str | None = None
+
+
+def _engine_version_of(conn) -> str | None:
+    """
+    Versión pública del motor a partir de la conexión YA abierta, sin emitir ninguna consulta.
+
+    ``dialect.server_version_info`` lo llena SQLAlchemy al inicializar el dialecto en la primera
+    conexión, así que leerlo es gratis. Se toman solo los enteros iniciales (MariaDB agrega
+    ``'MariaDB'`` y sufijos de empaquetado) y se normaliza con ``public_engine_version``, la
+    misma regla que el MCP: el historial no debe guardar la cadena cruda de ``VERSION()``, que
+    delata la distribución y el nivel de parche del paquete.
+    """
+    from app.services.db_admin.readonly_probe import public_engine_version
+
+    numeric: list[str] = []
+    for part in getattr(getattr(conn, "dialect", None), "server_version_info", None) or ():
+        if not isinstance(part, int):
+            break
+        numeric.append(str(part))
+    return public_engine_version(".".join(numeric)) if numeric else None
+
+
+def _with_engine_version(results: list[MigrationResult], conn) -> list[MigrationResult]:
+    """Estampa la versión del motor en cada resultado de la corrida (todos comparten conexión)."""
+    version = _engine_version_of(conn)
+    if version is None:
+        return results
+    return [replace(result, engine_version=version) for result in results]
 
 
 @dataclass(frozen=True)
@@ -1165,6 +1200,7 @@ class MigrationRunner:
                 if result.status == "failed":
                     self._discard_failed_transaction(conn)
                     break  # no continuar tras un fallo
+            results = _with_engine_version(results, conn)
         return results
 
     @staticmethod
@@ -1360,6 +1396,7 @@ class MigrationRunner:
                 if new_current == current:
                     break
                 current = new_current
+            results = _with_engine_version(results, conn)
         return results
 
     # ------------------------------------------------------------------ #

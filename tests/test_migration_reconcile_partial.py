@@ -163,6 +163,7 @@ def test_reconcile_plan_refuses_without_a_manifest():
     assert plan["reconcilable"] is False
     assert plan["reason"]
     assert plan["inverses"] == []
+    assert plan["reason_code"] == "no_manifest"
 
 
 def test_reconcile_plan_refuses_when_checkpoint_and_manifest_disagree():
@@ -171,6 +172,7 @@ def test_reconcile_plan_refuses_when_checkpoint_and_manifest_disagree():
     )
     assert plan["reconcilable"] is False
     assert "no coinciden" in plan["reason"]
+    assert plan["reason_code"] == "manifest_mismatch"
 
 
 def test_reconcile_plan_reports_unreversible_statements_but_offers_the_rest():
@@ -204,6 +206,8 @@ def test_reconcile_plan_reports_unreversible_statements_but_offers_the_rest():
     # esto colapsa en "no reconciliable", la SPA esconde la única salida automática.
     assert plan["reconcilable_with_force"] is True
     assert plan["reason"]
+    # Con force SÍ procede: no hay razón de bloqueo para la acción de la pantalla de recuperación.
+    assert plan["reason_code"] is None
 
 
 def test_reconcile_plan_has_no_automatic_way_out_when_nothing_is_reversible():
@@ -236,6 +240,7 @@ def test_reconcile_plan_has_no_automatic_way_out_when_nothing_is_reversible():
     assert plan["reconcilable_with_force"] is False
     assert plan["inverses"] == []
     assert "no hay reversos que ejecutar" in plan["reason"]
+    assert plan["reason_code"] == "no_reverses"
 
 
 def test_partial_entry_exposes_the_force_only_way_out():

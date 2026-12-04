@@ -26,7 +26,9 @@ Reglas de saneado (``sanitize_message``)
    palabra inmediatamente anterior sea un sustantivo estructural (``_STRUCTURAL_WORDS``: key,
    table, column, constraint, relation, index…). Los nombres de objetos son METADATA del esquema
    —el operador los necesita para diagnosticar y no son datos de negocio—; usuario, host y
-   rol NO están en la lista a propósito (CLAUDE.md: pueden llevar host o usuario).
+   rol NO están en la lista a propósito (CLAUDE.md: pueden llevar host o usuario). También
+   se conserva el literal tras ``<sustantivo estructural> name`` (``Duplicate column name
+   'x'``): ahí ``name`` por sí solo no basta, pero la pareja nombra un objeto del esquema.
    Los identificadores entre backticks (MySQL) se conservan: los backticks solo delimitan
    identificadores.
 3. Los mensajes de MySQL NO escapan las comillas internas del valor (``Duplicate entry 'O'Brien'``),
@@ -227,6 +229,13 @@ _OUT_OF_RANGE_VALUE = re.compile(r"\b(value) -?[\w.+-]+( is out of range)", re.I
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _PRECEDING_WORD = re.compile(r"(\w+)\s*$")
+# ``Duplicate column name 'x'`` / ``Duplicate key name 'x'``: la palabra previa al literal es
+# ``name``, que SOLA no es estructural (``user name 'x'`` podría ser un dato), pero precedida de
+# un sustantivo estructural nombra un objeto del esquema. Sin esto el operador veía
+# ``Duplicate column name '?'`` y no podía saber qué columna chocó.
+_STRUCTURAL_NAME = re.compile(
+    r"\b(?:column|key|table|index|constraint|schema|database)\s+name\s*$", re.IGNORECASE
+)
 
 
 def _mask_quoted(text: str) -> str:
@@ -251,8 +260,11 @@ def _mask_quoted(text: str) -> str:
             # Comilla sin cerrar (mensaje truncado): lo que sigue puede ser un valor.
             out.append(f"{ch}?{ch}")
             break
-        before = _PRECEDING_WORD.search("".join(out))
-        if before and before.group(1).lower() in _STRUCTURAL_WORDS:
+        preceding = "".join(out)
+        before = _PRECEDING_WORD.search(preceding)
+        if (before and before.group(1).lower() in _STRUCTURAL_WORDS) or _STRUCTURAL_NAME.search(
+            preceding
+        ):
             out.append(text[i : j + 1])
         else:
             out.append(f"{ch}?{ch}")

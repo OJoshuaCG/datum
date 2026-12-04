@@ -497,6 +497,32 @@ _ERROR_TABLE: dict[Any, tuple[int, str]] = {
 #: que dispara un CREATE DATABASE desde la UI, así que el conjunto tiene que ser cerrado.
 UNKNOWN_DATABASE_CODES = frozenset({"1049", "3D000"})
 
+#: Errores de CONEXIÓN a nivel SERVIDOR: el motor no responde o no es alcanzable (MySQL/MariaDB
+#: errno 2002/2003/2005, PostgreSQL SQLSTATE 08001/08006). Si una BD de un servidor falla con uno
+#: de estos, las demás BDs de ESE servidor van a fallar igual, así que un recorrido que lee muchas
+#: bases puede dejar de reconectar (cada intento paga el connect timeout completo).
+#:
+#: Es un conjunto CERRADO y NO incluye 2013 ni 57014: son timeouts de sentencia y pueden ser de
+#: una sola BD. Tampoco 1045/28P01 (credencial): el criterio de corte es «el servidor no
+#: responde», no «una cuenta falla».
+SERVER_UNREACHABLE_CODES = frozenset({"2002", "2003", "2005", "08001", "08006"})
+
+
+def is_server_unreachable(exc: BaseException) -> bool:
+    """¿``exc`` (ya traducido por ``map_driver_error``) es «el servidor no responde»?
+
+    Lee ``context["remote_error_code"]`` —la misma forma que usan ``UNKNOWN_DATABASE_CODES`` y
+    compañía— y exige el status 502 de ``_CONNECTION_FAILED``, para no confundir un código
+    homónimo de otro origen.
+    """
+    ctx = getattr(exc, "context", None)
+    return (
+        getattr(exc, "status_code", None) == 502
+        and isinstance(ctx, dict)
+        and str(ctx.get("remote_error_code") or "") in SERVER_UNREACHABLE_CODES
+    )
+
+
 #: "La base de datos ya existe" — MySQL/MariaDB errno 1007, PostgreSQL SQLSTATE 42P04.
 DUPLICATE_DATABASE_CODES = frozenset({"1007", "42P04"})
 

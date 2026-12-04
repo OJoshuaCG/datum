@@ -32,6 +32,7 @@ que ya terminaron reportan cero pendientes la segunda vez).
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.dialects.mysql import LONGTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -65,6 +66,15 @@ MIGRATION_APPLY_JOB_TERMINAL: tuple[str, ...] = (
     MIGRATION_APPLY_JOB_FAILED,
     MIGRATION_APPLY_JOB_INTERRUPTED,
 )
+
+
+# ``results`` acumula UN ítem por base terminada (~230 B) y un apply-all sobre una base NUEVA
+# recorre todas las versiones del blueprint: con 158 versiones son ~36 KB por base, así que dos
+# bases nuevas en el mismo job rebasan los 64 KB de ``TEXT`` en MySQL/MariaDB. Con ``sql_mode``
+# estricto el ``UPDATE`` falla (1406) y el job muere a la mitad sin procesar las bases restantes.
+# LONGTEXT en MySQL/MariaDB; TEXT (ilimitado) en PostgreSQL/SQLite. Mismo criterio que
+# ``ExportJob`` y ``CloneJobItem.sql``.
+_RESULTS_TEXT = Text().with_variant(LONGTEXT(), "mysql", "mariadb")
 
 
 class MigrationApplyJob(Base, TimestampMixin):
@@ -136,7 +146,7 @@ class MigrationApplyJob(Base, TimestampMixin):
         comment="Bases terminadas con error (ok=false)",
     )
     results: Mapped[str] = mapped_column(
-        Text,
+        _RESULTS_TEXT,
         nullable=False,
         comment=(
             "JSON: lista de ítems con el MISMO formato que results[] del apply-all síncrono, "
