@@ -35,9 +35,14 @@ from app.models.managed_database import ManagedDatabase
 from app.models.managed_database_data_credential import ManagedDatabaseDataCredential
 from app.models.model_migration import ModelMigration
 from app.models.model_migration_destructive_verdict import ModelMigrationDestructiveVerdict
-from app.models.user_model import UserModel
+from app.models.user import User
 from app.services import pending_approval_catalog as catalog
-from app.services.capability_catalog import CODE_SELF_APPROVAL, Capability, spec
+from app.services.capability_catalog import (
+    CODE_FORBIDDEN,
+    CODE_SELF_APPROVAL,
+    Capability,
+    spec,
+)
 from app.services.db_admin.migration_integrity import version_sort_key
 from app.services.destructive_approval_catalog import (
     APPROVAL_STATUS_APPROVED,
@@ -67,8 +72,6 @@ _APPROVE_CAPABILITY = {
     catalog.TYPE_CAPABILITY_GRANT: Capability.ACCESS_ADMIN_CAP,
     catalog.TYPE_DATA_ACCESS: Capability.DATA_READ,
 }
-
-_FORBIDDEN_CODE = "access.forbidden"
 
 
 def _requires_step_up(capability: Capability) -> bool:
@@ -123,9 +126,16 @@ class PendingApprovalController:
     # API pública                                                         #
     # ------------------------------------------------------------------ #
     def count(self, actor: Actor) -> dict:
-        """El contador del menú: cuántos pendientes hay por tipo visible."""
+        """
+        El contador del menú: cuántos pendientes hay por tipo visible.
+
+        Es barato a propósito (la SPA lo consulta seguido): usa los veredictos ya guardados y solo
+        completa los que FALTAN (una consulta; una vez guardados, no vuelve a trabajar). No compara
+        huellas: si un veredicto guardado quedó viejo, el número puede quedar por encima o por
+        debajo hasta que alguien abra la lista, que sí lo recalcula.
+        """
         visible = self.visible_types(actor)
-        items_by_type = self._collect(actor, visible)
+        items_by_type = self._collect(actor, visible, refresh_verdicts=False)
         by_type = {pending_type: len(items) for pending_type, items in items_by_type.items()}
         return {"total": sum(by_type.values()), "by_type": by_type, "types_visible": visible}
 
@@ -136,7 +146,7 @@ class PendingApprovalController:
         visible = self.visible_types(actor)
         if pending_type is not None:
             visible = [t for t in visible if t == pending_type]
-        items_by_type = self._collect(actor, visible)
+        items_by_type = self._collect(actor, visible, refresh_verdicts=True)
         merged = [item for items in items_by_type.values() for item in items]
         merged.sort(
             key=lambda item: (item["created_at"] or datetime.min, item["key"]), reverse=True
@@ -231,7 +241,9 @@ class PendingApprovalController:
     # ------------------------------------------------------------------ #
     # Recolección                                                         #
     # ------------------------------------------------------------------ #
-    def _collect(self, actor: Actor, types: list[str]) -> dict[str, list[dict]]:
+    def _collect(
+        self, actor: Actor, types: list[str], *, refresh_verdicts: bool
+    ) -> dict[str, list[dict]]:
         items_by_type: dict[str, list[dict]] = {}
         for pending_type in types:
             if pending_type == catalog.TYPE_ACCESS_ELEVATION:
@@ -241,7 +253,9 @@ class PendingApprovalController:
             elif pending_type == catalog.TYPE_DATA_ACCESS:
                 items_by_type[pending_type] = self._data_access(actor)
             elif pending_type == catalog.TYPE_DESTRUCTIVE_MIGRATION:
-                items_by_type[pending_type] = self._destructive_migrations(actor)
+                items_by_type[pending_type] = self._destructive_migrations(
+                    actor, refresh_verdicts=refresh_verdicts
+                )
         return items_by_type
 
     # -- elevaciones de acceso -----------------------------------------------------------------
@@ -356,10 +370,8 @@ class PendingApprovalController:
         finally:
             session.close()
 
-        usernames = {}
-        for requester_id in {row.data_access_requested_by_id for row in rows}:
-            requester = UserModel().find_by_id(requester_id)
-            usernames[requester_id] = requester["username"] if requester else None
+        requester_ids = {row.data_access_requested_by_id for row in rows}
+        usernames = self._usernames_by_id(requester_ids)
 
         capability = Capability.DATA_READ
         items = []
@@ -376,7 +388,8 @@ class PendingApprovalController:
                     "title": f"Acceso a datos de «{row.name}»",
                     "summary": "Pedido para abrir la lectura de datos a agentes",
                     "requested_by": _person(
-                        row.data_access_requested_by_id, usernames[row.data_access_requested_by_id]
+                        row.data_access_requested_by_id,
+                        usernames.get(row.data_access_requested_by_id),
                     ),
                     "created_at": row.updated_at,
                     "expires_at": None,
@@ -409,14 +422,17 @@ class PendingApprovalController:
         return items
 
     # -- migraciones destructivas --------------------------------------------------------------
-    def _destructive_migrations(self, actor: Actor) -> list[dict]:
+    def _destructive_migrations(self, actor: Actor, *, refresh_verdicts: bool) -> list[dict]:
         session = self._db.get_declarative_base_session()
         try:
             databases_by_model = self._blocking_databases_by_model(session)
             if not databases_by_model:
                 return []
             model_ids = list(databases_by_model)
-            self._refresh_missing_or_stale_verdicts(session, model_ids)
+            if refresh_verdicts:
+                self._refresh_missing_or_stale_verdicts(session, model_ids)
+            else:
+                self._fill_missing_verdicts(session, model_ids)
             candidate_rows = self._destructive_candidate_rows(session, model_ids)
             approvals_by_migration = load_approval_rows(
                 session, [row.migration_id for row in candidate_rows], DIRECTION_UP
@@ -609,6 +625,44 @@ class PendingApprovalController:
         return candidates
 
     @staticmethod
+    def _fill_missing_verdicts(session, model_ids: list[int]) -> None:
+        """
+        Versiones sin veredicto ``up`` (nunca analizadas): sin fila serían invisibles en el
+        contador aunque fueran destructivas. Detectarlas es una consulta; se analiza solo lo que
+        falta, hasta ``VERDICT_BACKFILL_LIMIT`` por consulta, y queda guardado. Dato derivado: si
+        falla, se registra y se sigue con lo guardado.
+        """
+        missing = (
+            session.query(ModelMigration.id, ModelMigration.model_id)
+            .outerjoin(
+                ModelMigrationDestructiveVerdict,
+                (ModelMigrationDestructiveVerdict.model_migration_id == ModelMigration.id)
+                & (ModelMigrationDestructiveVerdict.direction == DIRECTION_UP),
+            )
+            .filter(
+                ModelMigration.model_id.in_(model_ids),
+                ModelMigrationDestructiveVerdict.id.is_(None),
+            )
+            .limit(catalog.VERDICT_BACKFILL_LIMIT)
+            .all()
+        )
+        if not missing:
+            return
+        missing_ids_by_model: dict[int, list[int]] = {}
+        for migration_id, model_id in missing:
+            missing_ids_by_model.setdefault(model_id, []).append(migration_id)
+        try:
+            for model_id, migration_ids in missing_ids_by_model.items():
+                specs = ManagedMigrationController._load_specs(
+                    session, model_id, only_ids=migration_ids
+                )
+                DestructiveApprovalController().refresh_verdicts(session, specs)
+            session.commit()
+        except Exception:  # noqa: BLE001 — dato derivado: ver docstring
+            session.rollback()
+            logger.exception("No se pudieron completar los veredictos faltantes de la bandeja")
+
+    @staticmethod
     def _refresh_missing_or_stale_verdicts(session, model_ids: list[int]) -> None:
         """
         Deja al día el veredicto ``up`` de las versiones sin fila (nunca analizadas) o con la huella
@@ -639,6 +693,17 @@ class PendingApprovalController:
     # ------------------------------------------------------------------ #
     # Utilidades                                                          #
     # ------------------------------------------------------------------ #
+    def _usernames_by_id(self, user_ids: set[int]) -> dict[int, str | None]:
+        """Los nombres de usuario de esos IDs en UNA consulta (evita una por solicitante)."""
+        if not user_ids:
+            return {}
+        session = self._db.get_declarative_base_session()
+        try:
+            rows = session.query(User.id, User.username).filter(User.id.in_(user_ids)).all()
+        finally:
+            session.close()
+        return {row.id: row.username for row in rows}
+
     @staticmethod
     def _ref(user_ref: dict | None) -> dict | None:
         if not user_ref:
@@ -684,7 +749,7 @@ class PendingApprovalController:
         return AppHttpException(
             message="No tienes permiso para esta operación.",
             status_code=403,
-            public_context={"code": _FORBIDDEN_CODE},
+            public_context={"code": CODE_FORBIDDEN},
         )
 
     @staticmethod
