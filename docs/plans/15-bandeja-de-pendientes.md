@@ -31,7 +31,7 @@ permita aprobar (y rechazar donde el flujo actual lo permite) desde ahí.
 | `destructive_migration` | `model_migration_destructive_verdicts` (veredicto) + `migration_destructive_approvals` (estado) + `managed_databases`/`environments` (qué bases están bloqueadas) | `POST /database-models/{id}/migrations/{version}/destructive-approvals` | no existe (solo se puede revocar lo ya aprobado) | `blueprints.approve_destructive` en cada entorno bloqueante + step-up + persona distinta del creador y del último editor |
 | `access_elevation` | `access_change_requests` (`status=pending`) | `POST /access-requests/{id}/approve` | `POST /access-requests/{id}/reject` | `access.admin` + step-up; otro access_admin (cuatro ojos) |
 | `capability_grant` | `capability_grants` (`status=pending`) | `POST /capability-grants/{id}/approve` | `POST /capability-grants/{id}/reject` | `access.admin` + step-up; otro access_admin |
-| `data_access` | `managed_database_data_credentials` (`data_access_requested_by_id` sin abrir) | `POST /managed-databases/{id}/data-access/approve` | `DELETE /managed-databases/{id}/data-access` (cancela el pedido) | `data.read` en el entorno de la base + step-up; otro owner |
+| `data_access` | `managed_database_data_credentials` (`data_access_requested_by_id` sin abrir) | `POST /managed-databases/{id}/data-access/approve` | `POST /managed-databases/{id}/data-access/reject` (solo si sigue pendiente; el `DELETE` revoca también lo ya aprobado y no se usa para rechazar) | `data.read` en el entorno de la base + step-up; otro owner |
 
 ## Diseño
 

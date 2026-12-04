@@ -545,6 +545,61 @@ class ManagedDatabaseController:
         )
         return self._data_credential_status(db_id)
 
+    def reject_data_access(self, db_id: int, *, admin: "dict | Actor | None" = None) -> dict:
+        """
+        Rechaza el pedido de acceso a datos SOLO si sigue pendiente.
+
+        Existe aparte de ``revoke_data_access`` porque ese cierra TODO (también un acceso ya
+        aprobado): la bandeja de pendientes lo usaba para «Rechazar», y si otra persona aprobaba
+        entre que se cargó la pantalla y se pulsó el botón, el rechazo revocaba un acceso legítimo
+        sin avisar. Acá la condición «sigue pendiente» viaja DENTRO del ``UPDATE`` (compare-and-
+        set): si ya no lo está, no afecta filas y responde 409 ``data_access.already_resolved``
+        sin tocar nada. Mismos permisos y misma auditoría de cierre que ``revoke_data_access``.
+        """
+        session = self._session()
+        try:
+            md = self._get_or_404(session, db_id)
+            nombre, server_id = md.name, md.server_id
+            filas_afectadas = (
+                session.query(ManagedDatabaseDataCredential)
+                .filter(
+                    ManagedDatabaseDataCredential.managed_database_id == db_id,
+                    ManagedDatabaseDataCredential.data_access_allowed.is_(False),
+                    ManagedDatabaseDataCredential.data_access_requested_by_id.isnot(None),
+                )
+                .update(
+                    {
+                        ManagedDatabaseDataCredential.data_access_requested_by_id: None,
+                        ManagedDatabaseDataCredential.data_access_approved_by_id: None,
+                        ManagedDatabaseDataCredential.data_access_approved_at: None,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            session.commit()
+        finally:
+            session.close()
+        if filas_afectadas == 0:
+            raise AppHttpException(
+                message=(
+                    "El pedido de acceso a datos ya no está pendiente (se aprobó, se canceló o "
+                    "nunca existió). No se cambió nada."
+                ),
+                status_code=409,
+                context={"managed_database_id": db_id},
+                public_context={"code": dcodes.CODE_DATA_ACCESS_ALREADY_RESOLVED},
+            )
+        audit.record(
+            "managed_database.data_access_close",
+            admin=admin,
+            target_type="managed_database",
+            target_id=db_id,
+            server_id=server_id,
+            touched_engine=False,
+            detail=f"lectura de DATOS de '{nombre}' cerrada (antes: pendiente, rechazado)",
+        )
+        return self._data_credential_status(db_id)
+
     @staticmethod
     def _data_in_progress(db_id: int) -> AppHttpException:
         return AppHttpException(

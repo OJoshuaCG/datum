@@ -405,10 +405,11 @@ class PendingApprovalController:
                             f"/api/v1/managed-databases/{database_id}/data-access/approve",
                             capability,
                         ),
-                        # El flujo actual rechaza cancelando el pedido pendiente.
+                        # Rechazar NO usa el DELETE (que también revoca un acceso ya aprobado):
+                        # este endpoint solo procede si el pedido sigue pendiente.
                         "reject": _action(
-                            catalog.HTTP_DELETE,
-                            f"/api/v1/managed-databases/{database_id}/data-access",
+                            catalog.HTTP_POST,
+                            f"/api/v1/managed-databases/{database_id}/data-access/reject",
                             capability,
                         ),
                     },

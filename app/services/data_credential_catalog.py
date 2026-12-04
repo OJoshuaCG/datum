@@ -39,6 +39,11 @@ CODE_DATA_ACCESS_SELF_APPROVAL = "data_access.self_approval_forbidden"
 #: ``approve`` sin un pedido pendiente (nunca se pidió, ya está abierto, o se revocó). 409.
 CODE_DATA_ACCESS_NOT_PENDING = "data_access.not_pending"
 
+#: ``reject`` sobre un pedido que ya NO está pendiente (otra persona lo aprobó, lo canceló o nunca
+#: existió). 409, no se cambió nada: rechazar jamás revoca un acceso ya aprobado (para eso está
+#: ``DELETE .../data-access``, que es un cierre deliberado).
+CODE_DATA_ACCESS_ALREADY_RESOLVED = "data_access.already_resolved"
+
 #: ``request`` sobre una base cuyo acceso a datos YA está abierto. 409: revocá primero si querés
 #: re-pedirlo. Evita que un pedido repetido pise al aprobador original.
 CODE_DATA_ACCESS_ALREADY_OPEN = "data_access.already_open"
@@ -51,6 +56,7 @@ ERROR_CODES = frozenset(
     {
         CODE_DATA_ACCESS_SELF_APPROVAL,
         CODE_DATA_ACCESS_NOT_PENDING,
+        CODE_DATA_ACCESS_ALREADY_RESOLVED,
         CODE_DATA_ACCESS_ALREADY_OPEN,
         CODE_DATA_ACCESS_IDENTITY_REQUIRED,
         CODE_DATA_CREDENTIAL_MISSING,

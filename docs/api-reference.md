@@ -4249,6 +4249,7 @@ switches. Las tools de datos (24.6) exigen estos scopes.
 | Nuevo | `POST /api/v1/managed-databases/{db_id}/data-access/request` | `data.read` en el entorno + step-up |
 | Nuevo | `POST /api/v1/managed-databases/{db_id}/data-access/approve` | `data.read` en el entorno + step-up |
 | Nuevo | `DELETE /api/v1/managed-databases/{db_id}/data-access` | `data.read` en el entorno + step-up |
+| Nuevo | `POST /api/v1/managed-databases/{db_id}/data-access/reject` | `data.read` en el entorno + step-up |
 | Cambia | `POST /api-tokens`, `PATCH /api-tokens/{id}` | aceptan `data.read` y `data.query` (ver abajo) |
 | Cambia | `GET /authz/catalog` | dos filas nuevas; `agent_allowed` + `discloses` + `requires_step_up` a la vez |
 
@@ -4289,8 +4290,14 @@ Sin cuerpo en los tres. Capa 2 sobre la base: hace falta `data.read` EN su entor
   `managed_database.data_access_request` / `_open` con `record_intent` fail-closed.
 - `POST .../data-access/approve`: lo aprueba **otro** owner. 403
   `data_access.self_approval_forbidden` para el solicitante; 409 `data_access.not_pending` sin pedido.
-- `DELETE .../data-access`: cierra o cancela el pedido. Inmediato e idempotente; no toca el motor ni la
-  credencial (borrarla es `DELETE .../data-credential`). Audita `managed_database.data_access_close`.
+- `DELETE .../data-access`: cierra el acceso (abierto) o cancela el pedido. Inmediato e idempotente; no toca el
+  motor ni la credencial (borrarla es `DELETE .../data-credential`). Audita `managed_database.data_access_close`.
+  **No es «Rechazar»**: revoca también un acceso que otra persona ya aprobó.
+- `POST .../data-access/reject`: **rechaza** el pedido solo si sigue `pending` (compare-and-set dentro del
+  `UPDATE`). Si ya se aprobó, se canceló o nunca existió: 409 `data_access.already_resolved` y **no se revoca
+  nada**. Mismos permisos (`data.read` en el entorno + step-up) y misma auditoría (`managed_database.data_access_close`)
+  que el `DELETE`. Responde `DataCredentialOut` con `data_access_state` = `closed`. Es lo que la bandeja de
+  Pendientes ofrece como `actions.reject` del tipo `data_access`.
 - Abrir NO alcanza para leer: el gate exige además credencial con sonda verde reciente y el kill
   switch encendido.
 
@@ -4300,6 +4307,7 @@ Sin cuerpo en los tres. Capa 2 sobre la base: hace falta `data.read` EN su entor
 |---|---|---|
 | `data_access.self_approval_forbidden` | 403 | El solicitante intentó aprobar su propio pedido |
 | `data_access.not_pending` | 409 | `approve` sin un pedido pendiente |
+| `data_access.already_resolved` | 409 | `reject` sobre un pedido que ya no está pendiente (aprobado, cancelado o inexistente); no se cambió nada |
 | `data_access.already_open` | 409 | `request` con el acceso ya abierto |
 | `data_access.identity_required` | 403 | El actor no es un usuario del gateway (fail-closed) |
 | `data_credential.missing` | 409 | La base no tiene credencial de datos |
@@ -6804,7 +6812,7 @@ endpoint de aprobar**, y un token (máquina) no ve nada.
 | `destructive_migration` | `blueprints.approve_destructive` + `blueprints.read`, y capa 2 sobre el blueprint | `POST /database-models/{model_id}/migrations/{version}/destructive-approvals` | no existe (solo revocar lo aprobado) |
 | `access_elevation` | `access.admin` | `POST /access-requests/{id}/approve` | `POST /access-requests/{id}/reject` |
 | `capability_grant` | `access.admin` | `POST /capability-grants/{id}/approve` | `POST /capability-grants/{id}/reject` |
-| `data_access` | `data.read` en la base | `POST /managed-databases/{id}/data-access/approve` | `DELETE /managed-databases/{id}/data-access` |
+| `data_access` | `data.read` en la base | `POST /managed-databases/{id}/data-access/approve` | `POST /managed-databases/{id}/data-access/reject` (solo si sigue pendiente; 409 `data_access.already_resolved` si no) |
 
 Un job de clonado, colación o exportación en `pending` **no** es una aprobación (es un plan que se ejecuta con
 `confirm_token`) y no aparece. Una versión sin SQL destructivo (p. ej. un `SELECT`) tampoco: no tiene nada que aprobar.

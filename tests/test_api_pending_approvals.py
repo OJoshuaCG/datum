@@ -399,7 +399,10 @@ def test_a_data_access_request_is_decidable_by_another_owner_only(admin_client, 
     assert item["actions"]["approve"]["path"].endswith(
         f"/managed-databases/{database_id}/data-access/approve"
     )
-    assert item["actions"]["reject"]["method"] == "DELETE"
+    assert item["actions"]["reject"]["method"] == "POST"
+    assert item["actions"]["reject"]["path"].endswith(
+        f"/managed-databases/{database_id}/data-access/reject"
+    )
 
     viewer = _viewer(admin_client)
     assert _list(viewer, type="data_access") == []

@@ -386,6 +386,21 @@ def approve_data_access(request: Request, actor: DataReadAtDb, db_id: int):
     )
 
 
+@router.post("/{db_id}/data-access/reject", response_model=ApiResponse[DataCredentialOut])
+@limiter.limit("10/minute")
+def reject_data_access(request: Request, actor: DataReadAtDb, db_id: int):
+    """
+    Rechaza el pedido de acceso a datos SOLO si sigue pendiente (compare-and-set). Si otra persona
+    ya lo aprobó, lo canceló o nunca existió: 409 ``data_access.already_resolved`` y NO se revoca
+    nada. Para cerrar un acceso ya abierto está ``DELETE .../data-access``. Exige ``data.read`` en
+    el entorno y step-up. Sin cuerpo.
+    """
+    return success(
+        data=ManagedDatabaseController().reject_data_access(db_id, admin=actor),
+        message="Pedido de acceso a datos rechazado.",
+    )
+
+
 @router.delete("/{db_id}/data-access", response_model=ApiResponse[DataCredentialOut])
 def revoke_data_access(actor: DataReadAtDb, db_id: int):
     """

@@ -3339,3 +3339,16 @@ El polling adaptativo (5 s con actividad, 60 s sin ella, en pausa con la pestañ
 pruebas de componente, no en un navegador. No se midió el costo de la consulta con muchas filas vivas. Las operaciones síncronas etiquetadas
 son las de migraciones, recuperación y provisión; otras (borrar una base, credenciales de datos) no se etiquetaron.
 
+
+## «Rechazar» un acceso a datos no puede revocar uno ya aprobado: endpoint propio con compare-and-set
+
+**Incidente (hallazgo de la bandeja de Pendientes).** El «Rechazar» del tipo `data_access` llamaba a `DELETE /managed-databases/{id}/data-access`,
+que cierra TODO: también un acceso que otro owner acababa de aprobar. Con la pantalla abierta, dos owners podían cruzarse (uno aprueba, el otro
+rechaza con la lista vieja) y el rechazo revocaba en silencio un acceso legítimo, sin ningún aviso de que ya no estaba pendiente.
+
+**Decisión.** `POST .../data-access/reject` hace el `UPDATE ... WHERE managed_database_id = :id AND data_access_allowed = false AND
+data_access_requested_by_id IS NOT NULL`: la condición «sigue pendiente» viaja DENTRO de la sentencia, así que no hay ventana entre leer y escribir.
+Sin filas afectadas → 409 `data_access.already_resolved`, sin auditar ni tocar nada. El `DELETE` se conserva tal cual (cierre deliberado e idempotente,
+también para emergencias) y la bandeja dejó de usarlo como «rechazar». Mismos permisos (`data.read` en el entorno + step-up) y misma auditoría de cierre.
+
+**No simplificar:** unificar `reject` y `DELETE` en uno solo reabre el incidente; el `DELETE` DEBE seguir cerrando un acceso abierto.

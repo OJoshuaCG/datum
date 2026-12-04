@@ -8,6 +8,8 @@ LO QUE SE FIJA
 - ``approve_data_access``: lo aprueba OTRO owner; el solicitante recibe 403
   ``data_access.self_approval_forbidden``; sin pedido pendiente, 409 ``data_access.not_pending``.
 - ``revoke_data_access``: inmediato, idempotente, cancela pedidos pendientes.
+- ``reject_data_access``: compare-and-set, solo si el pedido sigue pendiente; si ya se aprobó, 409
+  ``data_access.already_resolved`` y el acceso sigue vigente.
 - Un viewer no pide ni aprueba (capa 1: necesita ``data.read``, que es solo de owner).
 - El gate (S13, S29): kill switch por capacidad, credencial presente, sonda verde reciente, opt-in
   abierto Y con aprobador registrado. Cada falla es su código interno ``mcp.data_*``, que
@@ -43,6 +45,7 @@ from tests.test_mcp_server import _bd_alcanzable, _crear_token, _proyecto
 
 REQUEST = "/api/v1/managed-databases/{db}/data-access/request"
 APPROVE = "/api/v1/managed-databases/{db}/data-access/approve"
+REJECT = "/api/v1/managed-databases/{db}/data-access/reject"
 REVOKE = "/api/v1/managed-databases/{db}/data-access"
 STATUS = "/api/v1/managed-databases/{db}/data-credential"
 
@@ -285,6 +288,90 @@ def test_the_status_endpoint_exposes_no_secret(admin_client, motor):
     assert data["has_data_credential"] is True and data["data_access_state"] == "closed"
     assert not ({"username", "password", "password_encrypted"} & set(data))
     assert admin_client.get(STATUS.format(db=9999)).status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# reject (compare-and-set: solo si sigue pendiente)                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_reject_cancels_a_pending_request(admin_client, owner_client, motor):
+    db_id = _con_credencial(admin_client, motor)
+    assert admin_client.post(REQUEST.format(db=db_id)).status_code == 200
+
+    r = owner_client.post(REJECT.format(db=db_id))
+
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["data_access_state"] == "closed"
+    row = _row(db_id)
+    assert row.data_access_allowed is False and row.data_access_requested_by_id is None
+    assert ("managed_database.data_access_close", "success") in _filas()
+    # Un pedido rechazado ya no se puede aprobar.
+    again = owner_client.post(APPROVE.format(db=db_id))
+    assert again.status_code == 409 and _codigo(again) == "data_access.not_pending"
+
+
+def test_reject_never_revokes_an_access_another_owner_already_approved(
+    admin_client, owner_client, motor
+):
+    db_id = _con_credencial(admin_client, motor)
+    admin_client.post(REQUEST.format(db=db_id))
+    assert owner_client.post(APPROVE.format(db=db_id)).status_code == 200
+    approver_before = _row(db_id).data_access_approved_by_id
+
+    r = admin_client.post(REJECT.format(db=db_id))
+
+    assert r.status_code == 409, r.text
+    assert _codigo(r) == "data_access.already_resolved"
+    row = _row(db_id)
+    assert row.data_access_allowed is True
+    assert row.data_access_approved_by_id == approver_before
+    assert row.data_access_approved_at is not None
+    assert admin_client.get(STATUS.format(db=db_id)).json()["data"]["data_access_state"] == "open"
+    # No se auditó ningún cierre: no se cerró nada.
+    assert ("managed_database.data_access_close", "success") not in _filas()
+
+
+def test_a_second_reject_is_a_409_and_changes_nothing(admin_client, owner_client, motor):
+    db_id = _con_credencial(admin_client, motor)
+    admin_client.post(REQUEST.format(db=db_id))
+    assert owner_client.post(REJECT.format(db=db_id)).status_code == 200
+
+    r = owner_client.post(REJECT.format(db=db_id))
+
+    assert r.status_code == 409 and _codigo(r) == "data_access.already_resolved"
+    assert _row(db_id).data_access_requested_by_id is None
+
+
+def test_reject_without_any_request_is_a_409(admin_client, motor):
+    db_id = _con_credencial(admin_client, motor)  # con credencial, pero nunca se pidió
+    r = admin_client.post(REJECT.format(db=db_id))
+    assert r.status_code == 409 and _codigo(r) == "data_access.already_resolved"
+
+
+def test_reject_without_a_credential_is_a_409(admin_client, motor):
+    db_id = _database(admin_client)
+    r = admin_client.post(REJECT.format(db=db_id))
+    assert r.status_code == 409 and _codigo(r) == "data_access.already_resolved"
+
+
+def test_reject_on_an_unknown_database_is_a_404(admin_client, motor):
+    assert admin_client.post(REJECT.format(db=9999)).status_code == 404
+
+
+def test_a_viewer_cannot_reject_and_the_pending_request_survives(admin_client, motor):
+    db_id = _con_credencial(admin_client, motor)
+    admin_client.post(REQUEST.format(db=db_id))
+    viewer = _viewer_client(admin_client)
+
+    r = viewer.post(REJECT.format(db=db_id))
+
+    assert r.status_code == 403, r.text
+    assert _row(db_id).data_access_requested_by_id is not None
+
+
+def test_unauthenticated_reject_is_401(client):
+    assert client.post(REJECT.format(db=1)).status_code == 401
 
 
 # --------------------------------------------------------------------------- #
