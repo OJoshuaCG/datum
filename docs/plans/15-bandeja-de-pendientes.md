@@ -55,13 +55,19 @@ permita aprobar (y rechazar donde el flujo actual lo permite) desde ahí.
   rollback ya muestra lo que falta cuando se planea. Nunca se abre una base de un cliente.
 - **Costo.** Todo sale de tablas del gateway, con una consulta por tipo y tope por página. Para lo
   destructivo, el descubrimiento es SQL sobre los veredictos; el SQL de una versión solo se carga
-  para las que ya tienen alguna aprobación (hay que comparar la huella). El contador es una cota
-  superior si un veredicto guardado quedó viejo (el detalle lo revalida con la huella de hoy). No
+  para las que ya tienen alguna aprobación (hay que comparar la huella). El contador es barato: usa los
+  veredictos guardados y solo completa los que faltan, sin comparar huellas, así que puede quedar por
+  encima o por debajo si uno guardado quedó viejo (la lista y el detalle sí lo revalidan con la huella
+  de hoy). No
   hace falta migración: los índices UNIQUE existentes cubren las uniones.
 
 ## Pendiente (decisión del dueño)
 
-1. ¿Dónde vive la pantalla? Hay que implementarla en el repo de la SPA; `site/` es público.
-2. `SELECT` de una versión única: hoy no hay nada que aprobar. Si se quiere una aprobación para
-   eso, es un modelo nuevo de negocio (quién, cuándo, para qué entornos) y no se asumió.
-3. Rechazar una migración destructiva no existe en el backend: la bandeja solo ofrece «Aprobar».
+1. `SELECT` de una versión única: hoy no hay nada que aprobar (no existe una solicitud guardada).
+   Si se quiere una aprobación para eso, es un modelo nuevo de negocio (quién, cuándo, para qué
+   entornos) y no se construyó.
+2. Rechazar una migración destructiva no existe en el backend: la bandeja solo ofrece «Aprobar».
+   Construirlo (qué estado queda, quién lo ve, si bloquea la versión) también es decisión del dueño.
+
+La pantalla vive en el repo del frontend (`database-api-gateway-frontend`), no en `site/` (público);
+consume el contrato de `docs/api-reference.md`, sección «Pendientes».
