@@ -196,7 +196,7 @@ def record(
         finally:
             session.close()
     except Exception:  # noqa: BLE001 — auditar nunca debe romper la operación
-        logger.warning(
+        logger.error(
             "No se pudo registrar auditoría para action=%s", action, exc_info=True
         )
 

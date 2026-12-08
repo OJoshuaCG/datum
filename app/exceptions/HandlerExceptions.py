@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
 from app.core.environments import APP_ENV, LOGGER_EXCEPTIONS_ENABLED, ROOT_DIR
-from app.core.logger import get_logger
+from app.core.logger import escape_quoted_value, get_logger
 from app.exceptions import AppHttpException
 from app.utils.dict_utils import _sanitize_dict
 
@@ -52,7 +52,7 @@ def _log_app_exception(exc: AppHttpException) -> None:
     error_code = (getattr(exc, "public_context", None) or {}).get("code")
     event = (
         f"event=http_error status={exc.status_code} code={error_code} "
-        f'type={exc.__class__.__name__} msg="{exc.message}"'
+        f'type={exc.__class__.__name__} msg="{escape_quoted_value(str(exc.message))}"'
     )
     if exc.status_code < SERVER_ERROR_MIN_STATUS:
         logger.info(event)

@@ -2,7 +2,7 @@ import logging
 import traceback
 
 from app.core.context import current_http_identifier
-from app.core.environments import APP_NAME, LOGGER_LEVEL
+from app.core.environments import APP_NAME, LOGGER_LEVEL, STARTUP_WARNINGS
 
 # Tope por línea. Dokploy (y cualquier agregador) parte o descarta líneas enormes; un SQL de
 # migración o un traceback completo pueden pasar de decenas de KB.
@@ -12,6 +12,12 @@ MAX_LINE_CHARS = 6000
 MAX_EXCEPTION_SUMMARY_CHARS = 300
 NO_REQUEST_ID = "-"
 NOISY_LIBRARY_LOGGERS = ("sqlglot",)
+# uvicorn configura estos loggers con su propio handler y ``propagate=False``; hay que
+# desarmarlos para que su salida (p. ej. "Exception in ASGI application") llegue al raíz.
+UVICORN_LOGGER_NAMES = ("uvicorn", "uvicorn.error", "uvicorn.access")
+# Parte del tope que se reserva al INICIO del mensaje cuando se recorta por el medio; el resto
+# se conserva del FINAL, donde un traceback dice qué excepción fue.
+HEAD_SHARE_OF_LINE = 0.3
 
 
 def _to_single_line(text: str) -> str:
@@ -24,6 +30,31 @@ def _truncate(text: str, max_chars: int) -> str:
         return text
     omitted = len(text) - max_chars
     return f"{text[:max_chars]}...[+{omitted} chars]"
+
+
+def _truncate_keeping_tail(text: str, max_chars: int) -> str:
+    """
+    Recorta por el MEDIO: conserva el inicio (contexto) y el final.
+
+    Un traceback termina en la línea que nombra la excepción; recortar por el final la perdía
+    justo cuando el traceback era largo.
+    """
+    if len(text) <= max_chars:
+        return text
+    head_chars = int(max_chars * HEAD_SHARE_OF_LINE)
+    tail_chars = max_chars - head_chars
+    omitted = len(text) - head_chars - tail_chars
+    return f"{text[:head_chars]}...[+{omitted} chars omitted]...{text[-tail_chars:]}"
+
+
+def escape_quoted_value(text: str) -> str:
+    """
+    Escapa barras y comillas de un valor que se escribe entre comillas en una línea logfmt.
+
+    Sin esto, texto controlado por el cliente podía cerrar la comilla y fingir tokens como
+    `` | rid=X logger=audit level=INFO`` dentro de la línea.
+    """
+    return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
 class OneLineFormatter(logging.Formatter):
@@ -54,7 +85,7 @@ class OneLineFormatter(logging.Formatter):
                 )
                 message = f"{message} | exc={exception_type.__name__}: {summary}"
 
-        message = _truncate(_to_single_line(message), MAX_LINE_CHARS)
+        message = _truncate_keeping_tail(_to_single_line(message), MAX_LINE_CHARS)
         request_id = current_http_identifier.get() or NO_REQUEST_ID
         return f"{message} | rid={request_id} logger={record.name} level={record.levelname}"
 
@@ -67,6 +98,45 @@ def _quiet_noisy_libraries() -> None:
     """
     for library_name in NOISY_LIBRARY_LOGGERS:
         logging.getLogger(library_name).setLevel(logging.ERROR)
+
+
+_root_configured = False
+
+
+def configure_root_logging() -> None:
+    """
+    Pone ``OneLineFormatter`` en el logger RAÍZ, una sola vez por proceso.
+
+    ``get_logger`` solo cubría los loggers que se pedían por ahí; los de
+    ``logging.getLogger(__name__)`` y los de librerías caían al handler por defecto de Python
+    (multilínea, sin ``rid`` ni ``level``). Los loggers de ``get_logger`` siguen con
+    ``propagate=False``, así que no se duplican. uvicorn (se lanza con ``--no-access-log``)
+    instala su propio handler en ``uvicorn``/``uvicorn.error`` ANTES de importar la app: se le
+    quita para que "Exception in ASGI application" salga por el mismo formato.
+    """
+    global _root_configured
+    if _root_configured:
+        return
+    _root_configured = True
+
+    root_logger = logging.getLogger()
+    for existing_handler in list(root_logger.handlers):
+        root_logger.removeHandler(existing_handler)
+    console_handler = logging.StreamHandler()
+    console_handler.setFormatter(OneLineFormatter())
+    root_logger.addHandler(console_handler)
+    root_logger.setLevel(LOGGER_LEVEL)
+
+    for uvicorn_logger_name in UVICORN_LOGGER_NAMES:
+        uvicorn_logger = logging.getLogger(uvicorn_logger_name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
+    _quiet_noisy_libraries()
+
+
+configure_root_logging()
+for _startup_warning in STARTUP_WARNINGS:
+    logging.getLogger("app.core.environments").warning(_startup_warning)
 
 
 def get_logger(

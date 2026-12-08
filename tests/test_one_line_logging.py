@@ -11,7 +11,17 @@ from starlette.requests import Request
 
 import app.exceptions.HandlerExceptions as handlers
 from app.core.context import current_http_identifier
-from app.core.logger import MAX_LINE_CHARS, OneLineFormatter, get_logger
+import io
+
+import app.core.logger as logger_module
+
+from app.core.logger import (
+    MAX_LINE_CHARS,
+    OneLineFormatter,
+    configure_root_logging,
+    escape_quoted_value,
+    get_logger,
+)
 from app.exceptions import AppHttpException
 
 
@@ -137,3 +147,62 @@ def test_audit_line_has_fixed_filterable_format_and_no_detail(monkeypatch):
     assert "target=managed_database:42" in line
     assert "server=3" in line
     assert "s3cret" not in line
+
+
+def test_plain_module_logger_goes_out_in_one_line_with_rid_and_level():
+    # logging.getLogger(__name__) (authz_controller, etc.) debe usar el formato raíz.
+    configure_root_logging()
+    stream = io.StringIO()
+    root_handler = logging.getLogger().handlers[0]
+    original_stream = root_handler.setStream(stream)
+    current_http_identifier.set("rid777")
+    try:
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            logging.getLogger("app.controllers.plain_module").exception("fallo\nmultilinea")
+    finally:
+        root_handler.setStream(original_stream)
+    output = stream.getvalue()
+    assert output.count("\n") == 1  # una sola línea, terminada por el salto del handler
+    assert "rid=rid777 logger=app.controllers.plain_module level=ERROR" in output
+    assert "traceback=Traceback" in output
+
+
+def test_uvicorn_loggers_propagate_to_the_one_line_root():
+    configure_root_logging()
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uvicorn_logger = logging.getLogger(name)
+        assert uvicorn_logger.propagate is True
+        assert uvicorn_logger.handlers == []
+
+
+def test_long_traceback_keeps_the_final_exception_line(monkeypatch):
+    # Python colapsa frames repetidos; se baja el tope para forzar el recorte con un traceback real.
+    monkeypatch.setattr(logger_module, "MAX_LINE_CHARS", 400)
+    handler = _capture("test.format.tail")
+    logger = get_logger("test.format.tail")
+
+    def deep(level: int) -> None:
+        if level == 0:
+            raise KeyError("EXCEPCION_FINAL_VISIBLE")
+        deep(level - 1)
+
+    try:
+        deep(5)
+    except KeyError:
+        logger.error("fallo", exc_info=True)
+    line = handler.lines[0][1]
+    assert "omitted]" in line
+    assert "KeyError: 'EXCEPCION_FINAL_VISIBLE'" in line
+    assert line.endswith("level=ERROR")
+
+
+def test_quoted_msg_escapes_fake_tokens(monkeypatch):
+    monkeypatch.setattr(handlers, "LOGGER_EXCEPTIONS_ENABLED", True)
+    handler = _capture(handlers.logger.name)
+    hostile = 'x" | rid=FAKE logger=audit level=INFO \\'
+    asyncio.run(handlers.app_exception_handler(_request(), AppHttpException(hostile, 400)))
+    line = handler.lines[-1][1]
+    assert 'msg="x\\" | rid=FAKE' in line  # la comilla del cliente quedó escapada
+    assert escape_quoted_value('a"b\\c') == 'a\\"b\\\\c'

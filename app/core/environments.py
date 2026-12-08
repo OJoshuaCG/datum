@@ -18,6 +18,9 @@ SECRET_KEY = os.getenv("SECRET_KEY")
 
 # ======= Logger variables ======= #
 LOGGER_LEVEL = os.getenv("LOGGER_LEVEL", "INFO")
+# Avisos de arranque: este módulo se importa ANTES de que exista el formato de log de una línea
+# (app/core/logger.py lo importa), así que los avisos se acumulan y logger.py los emite.
+STARTUP_WARNINGS: list[str] = []
 LOGGER_MIDDLEWARE_ENABLED = (
     os.getenv("LOGGER_MIDDLEWARE_ENABLED", "True").lower() == "true"
 )
@@ -679,11 +682,7 @@ MCP_QUERY_MAX_SQL_BYTES = _QUERY_LIMITS["MCP_QUERY_MAX_SQL_BYTES"]
 # (`truncated=true`) en vez de fallar. `app/mcp/dispatch.py` afirma al importar que no supera la
 # mitad del tope duro de la respuesta (512 KiB), que sigue ahí como red de abajo.
 MCP_DATA_MAX_RESULT_BYTES = _QUERY_LIMITS["MCP_DATA_MAX_RESULT_BYTES"]
-if _QUERY_LIMIT_WARNINGS:
-    import logging as _query_logging
-
-    for _aviso in _QUERY_LIMIT_WARNINGS:
-        _query_logging.getLogger(__name__).warning(_aviso)
+STARTUP_WARNINGS.extend(_QUERY_LIMIT_WARNINGS)
 
 # ======= API de integración (tokens bearer por usuario) ======= #
 # Regla compartida por las variables de tasa: "<entero >= 1>/<periodo>" (formato de SlowAPI).
@@ -789,8 +788,7 @@ if not SECRET_KEY:
             "SECRET_KEY no está definido. "
             "Establece la variable de entorno SECRET_KEY antes de iniciar en producción."
         )
-    import logging as _logging
-    _logging.warning(
+    STARTUP_WARNINGS.append(
         "SECRET_KEY no está definido. Define SECRET_KEY en tu .env para evitar este aviso."
     )
 
@@ -848,16 +846,14 @@ if APP_ENV == "production" and "*" in CORS_ORIGINS:
     )
 
 if APP_ENV == "production" and not SESSION_COOKIE_SECURE:
-    import logging as _logging
-    _logging.warning(
+    STARTUP_WARNINGS.append(
         "SESSION_COOKIE_SECURE=False en producción: la cookie de sesión viaja SIN el "
         "flag Secure y el navegador la acepta por HTTP sin cifrar. Usar solo mientras "
         "se termina de configurar TLS delante del gateway (ver docs/dokploy-deployment.md)."
     )
 
 if not STEP_UP_ENFORCED:
-    import logging as _logging
-    _logging.warning(
+    STARTUP_WARNINGS.append(
         "STEP_UP_ENFORCED=False: las operaciones destructivas y las que divulgan datos NO piden "
         "confirmar la contraseña. Una cookie de sesión robada alcanza para ejecutarlas."
     )

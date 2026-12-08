@@ -140,4 +140,4 @@ def record_denial(
             detail=json.dumps(detail, ensure_ascii=False),
         )
     except Exception:  # noqa: BLE001 — auditar una denegación nunca cambia la denegación
-        logger.warning("No se pudo auditar la denegación %s", code, exc_info=True)
+        logger.error("No se pudo auditar la denegación %s", code, exc_info=True)
