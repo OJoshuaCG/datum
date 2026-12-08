@@ -90,10 +90,10 @@ def test_controlled_error_logs_request_error_response(monkeypatch):
         resp = c.get("/controlled")
     assert resp.status_code == 404
     levels = [lvl for lvl, _ in fake.calls]
-    assert levels == ["INFO", "WARNING", "INFO"]  # REQUEST, ERROR(<500=warning), RESPONSE
-    assert "Error: GET" in fake.calls[1][1] and "Status: 404" in fake.calls[1][1]
-    assert "no controlado" not in fake.calls[1][1]
-    assert "Response: GET" in fake.calls[2][1] and "Status: 404" in fake.calls[2][1]
+    # Un 4xx es tráfico esperado: solo REQUEST y RESPONSE, sin línea "Error:" ni WARNING.
+    assert levels == ["INFO", "INFO"]
+    assert all("Error: GET" not in message for _, message in fake.calls)
+    assert "Response: GET" in fake.calls[1][1] and "Status: 404" in fake.calls[1][1]
 
 
 def test_uncontrolled_exception_logs_request_error_response(monkeypatch):

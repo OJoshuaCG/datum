@@ -21,6 +21,10 @@ from app.exceptions import AppHttpException
 from app.models.audit_log import AuditLog
 
 logger = get_logger(__name__)
+# Logger dedicado: filtrar por ``logger=audit`` o por el prefijo ``AUDIT`` en Dokploy da el
+# rastro de quién hizo qué sin leer la tabla. La tabla ``audit_log`` sigue siendo la fuente
+# durable; esta línea es su espejo legible.
+audit_logger = get_logger("audit")
 
 
 def _safe_get(ctxvar: ContextVar) -> str | None:
@@ -74,6 +78,27 @@ def audit_identity(
         return issuer_id, integration_username, None, getattr(subject, "token_pk", None)
     admin_id, admin_username = identity_of(subject)
     return admin_id, admin_username, None, None
+
+
+def _token(value: object) -> str:
+    """Valor sin espacios para el formato clave=valor (los espacios romperían el filtrado)."""
+    if value is None or value == "":
+        return "-"
+    return "_".join(str(value).split())
+
+
+def _format_audit_line(entry: AuditLog) -> str:
+    """
+    Línea fija ``AUDIT action=… status=… actor=… target=… server=…``. Nunca lleva ``detail``
+    ni credenciales: solo identificadores. El Request ID lo agrega el formatter (``rid=``).
+    """
+    target = f"{_token(entry.target_type)}:{_token(entry.target_id)}"
+    return (
+        f"AUDIT action={_token(entry.action)} status={_token(entry.status)} "
+        f"actor={_token(entry.admin_username)} actor_type={_token(entry.actor_type)} "
+        f"target={target} server={_token(entry.server_id)} "
+        f"object={_token(entry.object_name)} ip={_token(entry.ip)}"
+    )
 
 
 def _build(
@@ -145,26 +170,29 @@ def record(
         from app.core.database import Database  # import local: ver el guard de app/mcp
         session = Database().get_declarative_base_session()
         try:
-            session.add(
-                _build(
-                    action,
-                    status=status,
-                    admin=admin,
-                    target_type=target_type,
-                    target_id=target_id,
-                    server_id=server_id,
-                    touched_engine=touched_engine,
-                    detail=detail,
-                    grantee=grantee,
-                    privilege=privilege,
-                    object_level=object_level,
-                    object_name=object_name,
-                    with_grant_option=with_grant_option,
-                    grantor=grantor,
-                    actor_type=actor_type,
-                )
+            entry = _build(
+                action,
+                status=status,
+                admin=admin,
+                target_type=target_type,
+                target_id=target_id,
+                server_id=server_id,
+                touched_engine=touched_engine,
+                detail=detail,
+                grantee=grantee,
+                privilege=privilege,
+                object_level=object_level,
+                object_name=object_name,
+                with_grant_option=with_grant_option,
+                grantor=grantor,
+                actor_type=actor_type,
             )
+            # La línea se arma ANTES del commit: después, ``expire_on_commit`` obligaría a un
+            # SELECT para releer la fila. Se emite solo si el commit tuvo éxito.
+            audit_line = _format_audit_line(entry)
+            session.add(entry)
             session.commit()
+            audit_logger.info(audit_line)
         finally:
             session.close()
     except Exception:  # noqa: BLE001 — auditar nunca debe romper la operación
@@ -203,25 +231,28 @@ def record_intent(
         from app.core.database import Database  # import local: ver el guard de app/mcp
         session = Database().get_declarative_base_session()
         try:
-            session.add(
-                _build(
-                    action,
-                    status="attempt",
-                    admin=admin,
-                    target_type=target_type,
-                    target_id=target_id,
-                    server_id=server_id,
-                    touched_engine=touched_engine,
-                    detail=detail,
-                    grantee=grantee,
-                    privilege=privilege,
-                    object_level=object_level,
-                    object_name=object_name,
-                    with_grant_option=with_grant_option,
-                    grantor=grantor,
-                )
+            entry = _build(
+                action,
+                status="attempt",
+                admin=admin,
+                target_type=target_type,
+                target_id=target_id,
+                server_id=server_id,
+                touched_engine=touched_engine,
+                detail=detail,
+                grantee=grantee,
+                privilege=privilege,
+                object_level=object_level,
+                object_name=object_name,
+                with_grant_option=with_grant_option,
+                grantor=grantor,
             )
+            # La línea se arma ANTES del commit: después, ``expire_on_commit`` obligaría a un
+            # SELECT para releer la fila. Se emite solo si el commit tuvo éxito.
+            audit_line = _format_audit_line(entry)
+            session.add(entry)
             session.commit()
+            audit_logger.info(audit_line)
         finally:
             session.close()
     except Exception as exc:  # noqa: BLE001

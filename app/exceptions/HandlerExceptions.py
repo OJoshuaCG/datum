@@ -8,15 +8,22 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
-from app.core.context import current_http_identifier
 from app.core.environments import APP_ENV, LOGGER_EXCEPTIONS_ENABLED, ROOT_DIR
 from app.core.logger import get_logger
 from app.exceptions import AppHttpException
+from app.utils.dict_utils import _sanitize_dict
 
 # Se define SIEMPRE (no solo si LOGGER_EXCEPTIONS_ENABLED): definirlo condicionalmente
 # provocaba NameError si el flag se activaba en runtime sin estar activo al importar. El
 # `if LOGGER_EXCEPTIONS_ENABLED:` de cada handler ya controla si realmente se loguea.
-logger = get_logger(level="WARNING")
+# Logger propio del módulo: antes compartía nombre (APP_NAME) con el LoggerMiddleware y cada
+# ``get_logger(...)`` le pisaba el nivel al otro, así que el nivel efectivo dependía del orden
+# de import.
+logger = get_logger(__name__)
+
+# Los errores del cliente (credenciales, permisos, no encontrado, validación) son tráfico
+# normal: INFO y sin ubicación de código. WARNING/ERROR quedan para lo que alguien debe mirar.
+SERVER_ERROR_MIN_STATUS = 500
 
 
 async def app_exception_handler(request: Request, exc: AppHttpException):
@@ -29,15 +36,7 @@ async def app_exception_handler(request: Request, exc: AppHttpException):
         detail_error["public_context"] = exc.public_context
 
     if LOGGER_EXCEPTIONS_ENABLED:
-        logger_warning_exception = [
-            current_http_identifier.get(),
-            f"Exception: {exc.__class__.__name__}",
-            f"Message: {exc.message}",
-            f"Status Code: {exc.status_code}",
-            f"Context: {getattr(exc, 'context', None)}",
-            f"Loc: {exc.loc}",
-        ]
-        logger.warning(" | ".join(logger_warning_exception))
+        _log_app_exception(exc)
 
     if APP_ENV == "development":
         if getattr(exc, "context", None):
@@ -49,6 +48,24 @@ async def app_exception_handler(request: Request, exc: AppHttpException):
     return JSONResponse(status_code=exc.status_code, content={"detail": detail_error})
 
 
+def _log_app_exception(exc: AppHttpException) -> None:
+    error_code = (getattr(exc, "public_context", None) or {}).get("code")
+    event = (
+        f"event=http_error status={exc.status_code} code={error_code} "
+        f'type={exc.__class__.__name__} msg="{exc.message}"'
+    )
+    if exc.status_code < SERVER_ERROR_MIN_STATUS:
+        logger.info(event)
+        return
+
+    # 5xx: aquí sí importa DÓNDE se levantó y con qué contexto (enmascarado: puede traer
+    # credenciales o datos del motor).
+    origin = getattr(exc, "loc", None) or {}
+    location = f"{origin.get('file')}:{origin.get('function')}:{origin.get('line')}"
+    safe_context = _sanitize_dict(getattr(exc, "context", None))
+    logger.error(f"{event} at={location} context={safe_context}")
+
+
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     detail_error = {
         "msg": f"Demasiadas solicitudes. Límite: {exc.detail}",
@@ -56,13 +73,10 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     }
 
     if LOGGER_EXCEPTIONS_ENABLED:
-        logger_params = [
-            str(current_http_identifier.get()),
-            "Exception: RateLimitExceeded",
-            f"Limit: {exc.detail}",
-            f"IP: {request.client.host if request.client else 'unknown'}",
-        ]
-        logger.warning(" | ".join(logger_params))
+        client_ip = request.client.host if request.client else "unknown"
+        logger.warning(
+            f"event=rate_limited status=429 limit={exc.detail} ip={client_ip}"
+        )
 
     # Only the integration API attaches ``retry_after_seconds`` (its clients are scripts that must
     # back off); every other limiter keeps the historical header-less 429.
@@ -98,12 +112,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         detail_error["context"] = fields_with_errors
 
     if LOGGER_EXCEPTIONS_ENABLED:
-        logger_params = [
-            str(current_http_identifier.get()),
-            "Exception: RequestValidationError",
-            f"Fields: {', '.join(field_names)}",
-        ]
-        logger.warning(" | ".join(logger_params))
+        logger.info(
+            f"event=http_error status=422 type=RequestValidationError "
+            f"fields={','.join(field_names)}"
+        )
 
     return JSONResponse(status_code=422, content={"detail": detail_error})
 
@@ -121,21 +133,14 @@ async def generic_exception_handler(request: Request, exc: Exception):
         detail_error["loc"] = trace_info["origin"]
 
     if LOGGER_EXCEPTIONS_ENABLED:
-        logger_warning_exception_params = [
-            # Identifier "libre" (primer campo, sin etiqueta), como en los demás handlers;
-            # el f-string solo garantiza str. Ya nunca es None: el ContextMiddleware no
-            # resetea el ContextVar, así que sigue disponible aquí (handler de 500).
-            f"{current_http_identifier.get()}",
-            f"Exception: {exc.__class__.__name__}",
-            f'Message: UNHANDLED EXC. "{str(exc)}"',
-            f"File: {trace_info['origin']['file']}",
-            f"Function: {trace_info['origin']['function']}",
-            f"Line: {trace_info['origin']['line']}",
-            f'Code: "{trace_info["origin"]["code"]}"',
-        ]
-        # Coerción defensiva a str: el handler de errores NUNCA debe romperse al loguear
-        # (un elemento None —p. ej. el RequestID sin contexto— hacía fallar el join).
-        logger.error(" | ".join(str(p) for p in logger_warning_exception_params))
+        # Es el único camino con el traceback COMPLETO: el formatter lo escapa a una línea y
+        # solo lo muestra en ERROR. Va por ``exc_info`` en lugar de armar el texto a mano.
+        logger.error(
+            f"event=unhandled_exception status=500 type={exc.__class__.__name__} "
+            f"at={trace_info['origin']['file']}:{trace_info['origin']['function']}"
+            f":{trace_info['origin']['line']}",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
 
     return JSONResponse(status_code=500, content={"detail": detail_error})
 

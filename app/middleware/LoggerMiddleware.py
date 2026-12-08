@@ -3,7 +3,6 @@ import time
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from app.core.context import current_http_identifier
 from app.core.environments import (
     LOGGER_MIDDLEWARE_ERRORS_ONLY,
     LOGGER_MIDDLEWARE_SHOW_BODY,
@@ -22,7 +21,6 @@ _SENSITIVE_PATHS = {"/api/v1/auth/login"}
 
 class LoggerMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        unique_id = current_http_identifier.get()
         start_time = time.time()
 
         method = request.method
@@ -48,7 +46,6 @@ class LoggerMiddleware(BaseHTTPMiddleware):
 
         def _log_request(display_path: str) -> None:
             request_parts = [
-                str(unique_id),
                 f"Host: {client_ip}",
                 f"Request: {method} {display_path}",
             ]
@@ -77,7 +74,6 @@ class LoggerMiddleware(BaseHTTPMiddleware):
 
         def _log_response(display_path: str, status_code: int, duration: float) -> None:
             response_parts = [
-                str(unique_id),
                 f"Host: {client_ip}",
                 f"Response: {method} {display_path}",
                 f"Status: {status_code}",
@@ -102,7 +98,6 @@ class LoggerMiddleware(BaseHTTPMiddleware):
             logger.error(
                 " | ".join(
                     [
-                        str(unique_id),
                         f"Host: {client_ip}",
                         f"Error: {method} {display_path}",
                         "Status: 500 (no controlado)",
@@ -121,18 +116,16 @@ class LoggerMiddleware(BaseHTTPMiddleware):
 
         _log_request(display_path)
 
-        # ERROR (solo cuando hay error)
-        if is_error:
+        # Solo los 5xx llevan línea "Error:" propia. Un 4xx (401/403/404/422) es tráfico
+        # esperado del cliente y su estado ya viaja en la línea Response; el WARNING que había
+        # aquí duplicaba el evento y llenaba el nivel que debe señalar lo que hay que mirar.
+        if response.status_code >= 500:
             error_parts = [
-                str(unique_id),
                 f"Host: {client_ip}",
                 f"Error: {method} {display_path}",
                 f"Status: {response.status_code}",
             ]
-            if response.status_code >= 500:
-                logger.error(" | ".join(error_parts))
-            else:
-                logger.warning(" | ".join(error_parts))
+            logger.error(" | ".join(error_parts))
 
         _log_response(display_path, response.status_code, process_time)
 

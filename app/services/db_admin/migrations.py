@@ -1267,7 +1267,9 @@ class MigrationRunner:
             )
         except Exception as exc:  # noqa: BLE001 — registrar fallo y detener cadena
             ms = int((time.monotonic() - t0) * 1000)
-            logger.warning("Falló la migración %s: %s", spec.version, exc, exc_info=True)
+            # ERROR (no WARNING): una migración fallida es lo que alguien debe mirar, y es el único
+            # nivel donde el formatter incluye el traceback completo (en una sola línea).
+            logger.error("Falló la migración %s", spec.version, exc_info=True)
             # Capturas bufferizadas (PostgreSQL): la transacción se revirtió, así que lo
             # capturado describe datos que el motor DESHIZO. Se persiste igual —es
             # diagnóstico válido, y es justo el caso para el que existe la feature— pero
@@ -1352,7 +1354,7 @@ class MigrationRunner:
                     migration_executor.downgrade(cfg, "-1")
                 except Exception as exc:  # noqa: BLE001 — registrar fallo y detener
                     ms = int((time.monotonic() - t0) * 1000)
-                    logger.warning("Falló el rollback de %s: %s", current, exc, exc_info=True)
+                    logger.warning("Falló el rollback de %s", current, exc_info=True)
                     if spec:
                         # Ver ``_apply_one``: bufferizado ⇒ la transacción se revirtió.
                         captured = migration_results.finalize(
@@ -1467,7 +1469,7 @@ class MigrationRunner:
                                 ms = int((time.monotonic() - t0) * 1000)
                                 logger.warning(
                                     "Reconciliación parcial de %s: falló el reverso de la "
-                                    "sentencia %d: %s", spec.version, seq, exc, exc_info=True,
+                                    "sentencia %d", spec.version, seq, exc_info=True,
                                 )
                                 pub = _public_error(
                                     exc, where=f"reconcile {spec.version} seq={seq}"
@@ -1757,7 +1759,7 @@ class MigrationRunner:
                             # fallo el error es definitivo → warning con traceback.
                             if stop_on_error:
                                 logger.warning(
-                                    "execute_adhoc: la sentencia %d falló: %s", i, exc,
+                                    "execute_adhoc: la sentencia %d falló", i,
                                     exc_info=True,
                                 )
                             else:
