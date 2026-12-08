@@ -91,3 +91,20 @@ y los proyectos borrados sueltan sus asignaciones.
 
 **Pendiente (fuera de alcance):** frontend (selector de proyecto en la ficha de una base sin
 blueprint) y aplicar la migración en los entornos compartidos.
+
+## Ajustes tras la revisión ciega (jueces A y B)
+
+Los dos jueces aprobaron: no hay fuga entre proyectos. Aplicado lo que confirmaron ambos:
+
+- **Sin reactivación silenciosa:** cuando una base con asignación directa recibe blueprint
+  (`update_database`, el único camino que cambia `model_id` de una base existente), la fila de
+  `project_managed_databases` se borra en la misma transacción y se audita
+  (`managed_database.agent_project_retired_by_blueprint`). Si luego se quita el blueprint, la base
+  NO vuelve al proyecto anterior: hay que asignarla de nuevo con `PUT agent-project`.
+- **Pruebas añadidas:** retiro al recibir blueprint, asignación fail-closed si la auditoría falla,
+  rama `IntegrityError` de asignaciones concurrentes y borrado de la base (por inventario y por
+  servidor) que elimina su fila directa.
+
+**Pendiente (lo marcó un solo juez, no se aplicó):** bloqueo `FOR UPDATE` en la asignación para
+cerrar la carrera con la entrega de un blueprint, y limpieza explícita de las filas directas al
+borrar un servidor (hoy depende del CASCADE de la FK; SQLite de pruebas no lo aplica).

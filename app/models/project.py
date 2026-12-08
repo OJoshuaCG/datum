@@ -106,8 +106,10 @@ class ProjectManagedDatabase(Base, TimestampMixin):
 
     ``managed_database_id`` es UNIQUE: una base pertenece a exactamente un proyecto, el mismo
     invariante que cumple el blueprint exclusivo. La fila solo vale mientras la base no tiene
-    blueprint: si lo recibe, manda el blueprint y esta fila queda inerte (ver
-    ``target_resolution._project_database_ids``).
+    blueprint: si lo recibe, ``update_database`` BORRA esta fila en la misma transacción (y lo
+    audita), para que quitar el blueprint después no reactive en silencio la visibilidad del
+    proyecto anterior; hay que asignarla de nuevo. Mientras tanto el gate ignora cualquier fila
+    de una base con blueprint (ver ``target_resolution._project_database_ids``).
     """
 
     __tablename__ = "project_managed_databases"

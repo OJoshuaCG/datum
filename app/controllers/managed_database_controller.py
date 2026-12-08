@@ -2032,6 +2032,20 @@ class ManagedDatabaseController:
             for field in ("model_id", "environment_id", "charset", "collation", "notes"):
                 if field in data:
                     setattr(md, field, data[field])
+            # Al recibir blueprint, la asignación directa se BORRA en la misma transacción. Si
+            # quedara "inerte", quitar el blueprint más tarde reactivaría en silencio la
+            # visibilidad para el proyecto anterior, sin que nadie lo decidiera. Para volver a
+            # exponerla hay que asignarla de nuevo (PUT agent-project).
+            retired_direct_project_id = None
+            if before["model_id"] is None and md.model_id is not None:
+                direct_link = (
+                    session.query(ProjectManagedDatabase)
+                    .filter(ProjectManagedDatabase.managed_database_id == db_id)
+                    .first()
+                )
+                if direct_link is not None:
+                    retired_direct_project_id = direct_link.project_id
+                    session.delete(direct_link)
             session.commit()
             session.refresh(md)
             after = {
@@ -2040,6 +2054,7 @@ class ManagedDatabaseController:
                 "charset": md.charset,
                 "collation": md.collation,
             }
+            md_server_id = md.server_id
             changed = {k: (before[k], after[k]) for k in before if before[k] != after[k]}
             # Con ``agent_project_id`` completo: un cliente que reemplaza su fila por esta
             # respuesta no puede ver como "sin asignar" una base que sí lo está.
@@ -2062,6 +2077,19 @@ class ManagedDatabaseController:
             detail=" ".join(f"{k}:{old}->{new}" for k, (old, new) in changed.items())
             or "sin cambios efectivos",
         )
+        if retired_direct_project_id is not None:
+            audit.record(
+                "managed_database.agent_project_retired_by_blueprint",
+                admin=admin,
+                target_type="managed_database",
+                target_id=db_id,
+                server_id=md_server_id,
+                touched_engine=False,
+                detail=(
+                    f"asignación directa al proyecto {retired_direct_project_id} retirada: la "
+                    f"base recibió el blueprint {after['model_id']}"
+                ),
+            )
         return result
 
     def delete_database(
