@@ -360,7 +360,20 @@ class ManagedDatabaseController:
         try:
             # Se revalida acá: entre la primera lectura y este insert (con el INTENT de auditoría
             # en el medio) la base pudo recibir un blueprint, y no debe quedar una fila inerte.
-            md = self._get_or_404(session, db_id)
+            # FOR UPDATE: un PATCH que entregue blueprint en paralelo toma el mismo candado, así
+            # que o ve la fila directa y la retira, o esta revalidación ve el model_id nuevo.
+            md = (
+                session.query(ManagedDatabase)
+                .filter(ManagedDatabase.id == db_id)
+                .with_for_update()
+                .first()
+            )
+            if md is None:
+                raise AppHttpException(
+                    message="Base de datos gestionada no encontrada.",
+                    status_code=404,
+                    context={"managed_database_id": db_id},
+                )
             if md.model_id is not None:
                 raise AppHttpException(
                     message=(

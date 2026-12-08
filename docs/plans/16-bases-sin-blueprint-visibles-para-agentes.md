@@ -105,6 +105,9 @@ Los dos jueces aprobaron: no hay fuga entre proyectos. Aplicado lo que confirmar
   rama `IntegrityError` de asignaciones concurrentes y borrado de la base (por inventario y por
   servidor) que elimina su fila directa.
 
-**Pendiente (lo marcó un solo juez, no se aplicó):** bloqueo `FOR UPDATE` en la asignación para
-cerrar la carrera con la entrega de un blueprint, y limpieza explícita de las filas directas al
-borrar un servidor (hoy depende del CASCADE de la FK; SQLite de pruebas no lo aplica).
+**Aplicado tras dos revisiones independientes:** `assign_agent_project` relee la base con
+`FOR UPDATE` en la revalidación de `model_id`, para cerrar la carrera con un `PATCH` que asigne
+blueprint en paralelo (SQLite de pruebas ignora el candado: no hay prueba que lo demuestre).
+
+**Pendiente:** limpieza explícita de las filas directas al borrar un servidor (hoy depende del
+CASCADE de la FK; SQLite de pruebas no lo aplica).
