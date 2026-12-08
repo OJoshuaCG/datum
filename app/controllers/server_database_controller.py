@@ -21,6 +21,7 @@ from app.core.database import Database
 from app.core.environments import DB_HOST, DB_NAME, DB_PASS, DB_PORT, DB_USER
 from app.exceptions import AppHttpException
 from app.models.managed_database import ManagedDatabase
+from app.models.project import ProjectManagedDatabase
 from app.models.server_user import ServerUser
 from app.schemas.server_database import (
     DatabaseCreateOut,
@@ -243,6 +244,11 @@ class ServerDatabaseController:
             try:
                 md = session.get(ManagedDatabase, managed_id)
                 if md:
+                    # Sin CASCADE en SQLite: una asignación que sobrevive podría darle a otra
+                    # base que reuse el id el alcance de agentes de ese proyecto.
+                    session.query(ProjectManagedDatabase).filter(
+                        ProjectManagedDatabase.managed_database_id == managed_id
+                    ).delete(synchronize_session=False)
                     session.delete(md)
                     session.commit()
                     inventory_removed = True

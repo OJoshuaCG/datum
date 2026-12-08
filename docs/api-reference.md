@@ -6628,6 +6628,22 @@ PUT   /managed-databases/{id}/agent-access   {"allowed": true, "blocked": false}
 En el `PUT`, **`allowed` y `blocked` son los dos obligatorios**: no hay forma parcial, y mandar
 solo `{"allowed": true}` da 422.
 
+**Bases sin blueprint.** La condición 1 se cumple por blueprint exclusivo **o** por asignación
+directa a un solo proyecto (`project_managed_databases`, solo si `model_id` es nulo; si la base
+tiene blueprint, manda el blueprint):
+
+```
+PUT    /managed-databases/{id}/agent-project   {"project_id": 3}
+DELETE /managed-databases/{id}/agent-project
+```
+
+Mismo rol (`environments.write`). 409 `project.database_has_blueprint` si la base tiene blueprint,
+409 `project.database_already_assigned` si ya es de otro proyecto (quitarla primero), 404
+`project.not_found`. Asignar es idempotente y se audita fail-closed; quitar, best-effort. Asignar no
+abre la base: siguen valiendo entorno, opt-in, veto y credencial de solo lectura.
+`ManagedDatabaseOut` suma `agent_project_id` (`null` = sin asignación directa), que se completa en
+listado, detalle y estos endpoints.
+
 Encender el flag del entorno **exige `confirm_slug`**: habilita una superficie de lectura nueva
 sobre bases de terceros, así que cuenta como debilitamiento de la política igual que apagar el
 bloqueo de destructivas. Y abrir una base se audita **fail-closed**: si el rastro no se puede

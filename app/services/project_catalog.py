@@ -40,6 +40,14 @@ CODE_BLUEPRINT_NOT_LINKED = "project.blueprint_not_linked"
 #: es un 404 del recurso y el segundo un 404 de la relación, y el CTA difiere.
 CODE_BLUEPRINT_NOT_FOUND = "project.blueprint_not_found"
 
+#: Se pidió asignar a un proyecto una base que TIENE blueprint. La pertenencia de esa base la
+#: decide su blueprint; la asignación directa es solo para bases sin blueprint.
+CODE_DATABASE_HAS_BLUEPRINT = "project.database_has_blueprint"
+
+#: La base ya está asignada a OTRO proyecto. Hay que quitarla primero: reasignar en un solo paso
+#: movería el alcance de lectura de agentes entre proyectos sin un gesto explícito.
+CODE_DATABASE_ALREADY_ASSIGNED = "project.database_already_assigned"
+
 ERROR_CODES = frozenset(
     {
         CODE_NOT_FOUND,
@@ -48,5 +56,7 @@ ERROR_CODES = frozenset(
         CODE_LINK_CONFLICT,
         CODE_BLUEPRINT_NOT_LINKED,
         CODE_BLUEPRINT_NOT_FOUND,
+        CODE_DATABASE_HAS_BLUEPRINT,
+        CODE_DATABASE_ALREADY_ASSIGNED,
     }
 )

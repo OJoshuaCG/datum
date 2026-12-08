@@ -44,7 +44,8 @@ def list_databases(ctx: ToolContext, params: dict) -> dict:
         # niega por default, así que hasta que alguien habilite entorno y base no hay nada. Se
         # dice explícito para que el agente no lo lea como un fallo y reintente.
         "note": (
-            "Vacío significa que ninguna base del proyecto tiene el opt-in de agentes todavía, "
-            "no que haya fallado la consulta."
+            "Vacío significa que ninguna base cumple todavía las condiciones de alcance (base del "
+            "proyecto por blueprint o por asignación directa, entorno con agentes, opt-in por "
+            "base, sin veto), no que haya fallado la consulta."
         ),
     }

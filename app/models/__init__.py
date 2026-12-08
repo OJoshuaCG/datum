@@ -58,7 +58,7 @@ from app.models.model_migration_destructive_verdict import ModelMigrationDestruc
 from app.models.model_migration_statement import ModelMigrationStatement
 from app.models.permission_profile import PermissionProfile, PermissionProfileItem
 from app.models.privilege import Privilege
-from app.models.project import Project, ProjectDatabaseModel
+from app.models.project import Project, ProjectDatabaseModel, ProjectManagedDatabase
 from app.models.schema_comparison import SchemaComparison
 from app.models.schema_comparison_item import SchemaComparisonItem
 from app.models.query_execution import QueryExecution
@@ -112,6 +112,7 @@ __all__ = [
     "PermissionProfileItem",
     "Project",
     "ProjectDatabaseModel",
+    "ProjectManagedDatabase",
     "SchemaComparison",
     "SchemaComparisonItem",
     "CloneBatch",

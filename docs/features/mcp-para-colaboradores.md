@@ -117,11 +117,28 @@ ocurre.
 
 Para que una base aparezca en `list_databases`, **todas**:
 
-1. pertenece al proyecto del token;
-2. su blueprint pertenece a **un solo** proyecto;
+1. pertenece al proyecto del token, **por su blueprint o por asignación directa** (ver abajo);
+2. si es por blueprint, ese blueprint pertenece a **un solo** proyecto;
 3. tiene entorno asignado (una base sin clasificar nunca es alcanzable);
 4. su entorno tiene `allows_agent_access = true`;
 5. la base tiene `agent_access_allowed = true` **y** `agent_access_blocked = false`.
+
+**Bases sin blueprint (asignación directa).** Una base adoptada sin blueprint no tiene proyecto
+por esa vía y es invisible para todo token. Para que un proyecto la vea se asigna a **un solo**
+proyecto (nunca "a todos"); `security_officer`, con el mismo rol que el opt-in:
+
+```bash
+curl -s -b cookies.txt -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -X PUT "$BASE/api/v1/managed-databases/7/agent-project" -d '{"project_id":3}'
+# quitarla: DELETE sobre la misma ruta
+```
+
+Rechaza (409) una base que **tiene blueprint** —ahí manda el blueprint— y una ya asignada a
+**otro** proyecto (hay que quitarla primero). Asignar no abre la base: siguen valiendo las
+condiciones 3 a 5 y la credencial de solo lectura. La asignación se audita (fail-closed al
+asignar). El estado se lee en `agent_project_id`, `agent_access_allowed` y `agent_access_blocked`
+de `GET /managed-databases/{id}`. Si la base recibe un blueprint después, la asignación directa
+deja de contar. Escribir directo en la BD de metadatos sigue saltándose esto, como con el opt-in.
 
 Si falta cualquiera, la base **no aparece** — y el listado **no dice que existe**. Eso es a
 propósito: enumerar lo negado sería decirle al agente qué hay del otro lado.

@@ -52,11 +52,13 @@ from app.models.enums import EngineType, ProvisionStatus
 from app.models.managed_database import ManagedDatabase
 from app.models.managed_database_data_credential import ManagedDatabaseDataCredential
 from app.models.model_migration import ModelMigration
+from app.models.project import Project, ProjectManagedDatabase
 from app.models.server import Server
 from app.models.server_user import ServerUser
 from app.services import audit, charset_catalog, mcp_catalog
 from app.services import data_credential_catalog as dcodes
 from app.services import environment_catalog as ecodes
+from app.services import project_catalog as project_codes
 from app.services import provisioning_catalog as pcodes
 from app.services.channel_pointer_sync import sync_automatic_pointers_safely
 from app.services.db_admin.factory import get_adapter
@@ -164,9 +166,45 @@ class ManagedDatabaseController:
             "origin": d.origin,
             "agent_access_allowed": bool(d.agent_access_allowed),
             "agent_access_blocked": bool(d.agent_access_blocked),
+            # Lo completa ``_with_agent_project``; el resto de los caminos que serializan no lo
+            # leen (evita una consulta por fila en listados que no lo necesitan).
+            "agent_project_id": None,
             "created_at": d.created_at,
             "updated_at": d.updated_at,
         }
+
+    @staticmethod
+    def _with_agent_project(session, serialized: list[dict]) -> list[dict]:
+        """
+        Completa ``agent_project_id`` (proyecto de asignación directa) con UNA consulta para
+        todo el lote. ``None`` = sin asignación directa: la base pertenece a un proyecto por su
+        blueprint, o a ninguno.
+
+        Solo cuenta la fila mientras la base NO tiene blueprint, igual que el gate del MCP
+        (``_project_database_ids``): informar un proyecto que el gate no honra le haría creer al
+        operador que esos agentes la leen.
+        """
+        ids = [row["id"] for row in serialized]
+        if not ids:
+            return serialized
+        links = (
+            session.query(
+                ProjectManagedDatabase.managed_database_id, ProjectManagedDatabase.project_id
+            )
+            .join(
+                ManagedDatabase,
+                ManagedDatabase.id == ProjectManagedDatabase.managed_database_id,
+            )
+            .filter(
+                ProjectManagedDatabase.managed_database_id.in_(ids),
+                ManagedDatabase.model_id.is_(None),
+            )
+            .all()
+        )
+        project_by_database = {database_id: project_id for database_id, project_id in links}
+        for row in serialized:
+            row["agent_project_id"] = project_by_database.get(row["id"])
+        return serialized
 
     def _get_or_404(self, session, db_id: int) -> ManagedDatabase:
         d = session.get(ManagedDatabase, db_id)
@@ -240,6 +278,178 @@ class ManagedDatabaseController:
                     f"(antes: {'abierta' if antes else 'cerrada'})"
                 ),
             )
+        return self._serialize_by_id(db_id)
+
+    def assign_agent_project(
+        self, db_id: int, *, project_id: int, admin: "dict | Actor | None"
+    ) -> dict:
+        """
+        Asigna una base SIN blueprint a UN proyecto: solo los tokens de ese proyecto la ven.
+
+        Es el único camino para que el MCP alcance una base adoptada sin blueprint; sin esta fila
+        la base es invisible para todo token. **Nunca "para todos"**: la pertenencia es a un solo
+        proyecto (UNIQUE en la base), igual que el blueprint exclusivo.
+
+        Se rechaza si la base tiene blueprint (la pertenencia la decide el blueprint, no hay dos
+        fuentes de verdad) o si ya pertenece a OTRO proyecto (hay que quitarla primero: moverla
+        en un paso cambiaría el alcance de lectura entre proyectos sin un gesto explícito).
+        Repetir la asignación al mismo proyecto es una no-op sin auditoría duplicada.
+
+        **Se audita fail-closed** (``record_intent``): asignar AMPLÍA quién lee la estructura de
+        la base, y si el rastro no se puede persistir la asignación no ocurre. Esto NO abre la
+        base: siguen mandando el entorno, el opt-in por base, el veto y la credencial de solo
+        lectura.
+        """
+        session = self._session()
+        try:
+            md = self._get_or_404(session, db_id)
+            if md.model_id is not None:
+                raise AppHttpException(
+                    message=(
+                        "La base tiene blueprint: su proyecto lo decide el blueprint. La "
+                        "asignación directa es solo para bases sin blueprint."
+                    ),
+                    status_code=409,
+                    public_context={"code": project_codes.CODE_DATABASE_HAS_BLUEPRINT},
+                    context={"managed_database_id": db_id},
+                )
+            if session.get(Project, project_id) is None:
+                raise AppHttpException(
+                    message="Proyecto no encontrado.",
+                    status_code=404,
+                    public_context={"code": project_codes.CODE_NOT_FOUND},
+                    context={"project_id": project_id},
+                )
+            existing = (
+                session.query(ProjectManagedDatabase)
+                .filter(ProjectManagedDatabase.managed_database_id == db_id)
+                .first()
+            )
+            if existing is not None:
+                if existing.project_id == project_id:
+                    return self._serialize_by_id(db_id)
+                raise AppHttpException(
+                    message=(
+                        "La base ya está asignada a otro proyecto. Quitala primero y asignala "
+                        "de nuevo."
+                    ),
+                    status_code=409,
+                    public_context={"code": project_codes.CODE_DATABASE_ALREADY_ASSIGNED},
+                    context={"managed_database_id": db_id},
+                )
+            nombre, server_id = md.name, md.server_id
+        finally:
+            session.close()
+
+        audit.record_intent(
+            "managed_database.agent_project_assign",
+            admin=admin,
+            target_type="managed_database",
+            target_id=db_id,
+            server_id=server_id,
+            touched_engine=False,
+            detail=(
+                f"INTENT asignar '{nombre}' al proyecto {project_id} (antes: sin proyecto "
+                "directo): los tokens de agente de ese proyecto podrán verla si el entorno, el "
+                "opt-in y la credencial de solo lectura lo permiten"
+            ),
+        )
+
+        _admin_id, admin_username = audit.identity_of(admin)
+        session = self._session()
+        try:
+            # Se revalida acá: entre la primera lectura y este insert (con el INTENT de auditoría
+            # en el medio) la base pudo recibir un blueprint, y no debe quedar una fila inerte.
+            md = self._get_or_404(session, db_id)
+            if md.model_id is not None:
+                raise AppHttpException(
+                    message=(
+                        "La base tiene blueprint: su proyecto lo decide el blueprint. La "
+                        "asignación directa es solo para bases sin blueprint."
+                    ),
+                    status_code=409,
+                    public_context={"code": project_codes.CODE_DATABASE_HAS_BLUEPRINT},
+                    context={"managed_database_id": db_id},
+                )
+            session.add(
+                ProjectManagedDatabase(
+                    project_id=project_id, managed_database_id=db_id, created_by=admin_username
+                )
+            )
+            try:
+                session.commit()
+            except IntegrityError as exc:
+                # Dos asignaciones simultáneas chocaron en el UNIQUE de la base. Si la ganadora
+                # fue al mismo proyecto es la no-op de siempre; si fue a otro, es el conflicto.
+                # Si no hay ganadora y el proyecto ya no existe, el choque fue la FK.
+                session.rollback()
+                if session.get(Project, project_id) is None:
+                    raise AppHttpException(
+                        message="Proyecto no encontrado.",
+                        status_code=404,
+                        public_context={"code": project_codes.CODE_NOT_FOUND},
+                        context={"project_id": project_id},
+                    ) from exc
+                winner = (
+                    session.query(ProjectManagedDatabase)
+                    .filter(ProjectManagedDatabase.managed_database_id == db_id)
+                    .first()
+                )
+                if winner is not None and winner.project_id == project_id:
+                    return self._serialize_by_id(db_id)
+                raise AppHttpException(
+                    message="La base ya está asignada a otro proyecto.",
+                    status_code=409,
+                    public_context={"code": project_codes.CODE_DATABASE_ALREADY_ASSIGNED},
+                    context={"managed_database_id": db_id},
+                ) from exc
+        finally:
+            session.close()
+
+        audit.record(
+            "managed_database.agent_project_assigned",
+            admin=admin,
+            target_type="managed_database",
+            target_id=db_id,
+            server_id=server_id,
+            touched_engine=False,
+            detail=f"'{nombre}' asignada al proyecto {project_id} (antes: sin proyecto directo)",
+        )
+        return self._serialize_by_id(db_id)
+
+    def clear_agent_project(self, db_id: int, *, admin: "dict | Actor | None") -> dict:
+        """
+        Quita la asignación directa de una base a su proyecto: vuelve a ser invisible para todo
+        token. Quitar solo REDUCE el alcance, así que se audita best-effort (como cerrar el
+        opt-in): un fallo del rastro no puede impedir cortar el acceso en una emergencia.
+        Sin asignación previa es una no-op sin auditoría.
+        """
+        session = self._session()
+        try:
+            md = self._get_or_404(session, db_id)
+            nombre, server_id = md.name, md.server_id
+            link = (
+                session.query(ProjectManagedDatabase)
+                .filter(ProjectManagedDatabase.managed_database_id == db_id)
+                .first()
+            )
+            if link is None:
+                return self._serialize_by_id(db_id)
+            previous_project_id = link.project_id
+            session.delete(link)
+            session.commit()
+        finally:
+            session.close()
+
+        audit.record(
+            "managed_database.agent_project_cleared",
+            admin=admin,
+            target_type="managed_database",
+            target_id=db_id,
+            server_id=server_id,
+            touched_engine=False,
+            detail=f"'{nombre}' desasignada del proyecto {previous_project_id} (ahora: ninguno)",
+        )
         return self._serialize_by_id(db_id)
 
     # ------------------------------------------------------------------ #
@@ -1106,7 +1316,9 @@ class ManagedDatabaseController:
         """Re-lee y serializa una BD por id en una sesión propia (estado ya commiteado)."""
         session = self._session()
         try:
-            return self._serialize(self._get_or_404(session, db_id))
+            return self._with_agent_project(
+                session, [self._serialize(self._get_or_404(session, db_id))]
+            )[0]
         finally:
             session.close()
 
@@ -1205,14 +1417,16 @@ class ManagedDatabaseController:
                 )
             total = q.count()
             rows = q.order_by(ManagedDatabase.id.desc()).limit(limit).offset(offset).all()
-            return [self._serialize(r) for r in rows], total
+            return self._with_agent_project(session, [self._serialize(r) for r in rows]), total
         finally:
             session.close()
 
     def get_database(self, db_id: int) -> dict:
         session = self._session()
         try:
-            return self._serialize(self._get_or_404(session, db_id))
+            return self._with_agent_project(
+                session, [self._serialize(self._get_or_404(session, db_id))]
+            )[0]
         finally:
             session.close()
 
@@ -1827,7 +2041,9 @@ class ManagedDatabaseController:
                 "collation": md.collation,
             }
             changed = {k: (before[k], after[k]) for k in before if before[k] != after[k]}
-            result = self._serialize(md)
+            # Con ``agent_project_id`` completo: un cliente que reemplaza su fila por esta
+            # respuesta no puede ver como "sin asignar" una base que sí lo está.
+            result = self._with_agent_project(session, [self._serialize(md)])[0]
             # Cambiar el blueprint o el entorno de una base cambia qué cuenta para el mínimo
             # de los canales ``derived``: se recalculan el blueprint de antes y el de ahora.
             if "model_id" in changed or "environment_id" in changed:
@@ -1908,6 +2124,11 @@ class ManagedDatabaseController:
         try:
             md = session.get(ManagedDatabase, db_id)
             if md:
+                # SQLite (tests) no aplica el CASCADE de la FK: sin esto quedaría una asignación
+                # apuntando a una base que ya no existe.
+                session.query(ProjectManagedDatabase).filter(
+                    ProjectManagedDatabase.managed_database_id == db_id
+                ).delete(synchronize_session=False)
                 session.delete(md)
                 session.commit()
                 # La base borrada deja de contar para el mínimo de los canales ``derived``.

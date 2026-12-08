@@ -117,6 +117,49 @@ def _exclusive_model_ids(session):
     )
 
 
+def _project_database_ids(session, project_id: int):
+    """
+    Subconsulta con los ids de las bases que pertenecen al proyecto. ES la regla de pertenencia:
+    el listado y el gate de una base la comparten para que no puedan divergir.
+
+    Une dos caminos, y una base entra por UNO solo según tenga o no blueprint:
+
+    (a) **Con blueprint**: el blueprint está vinculado al proyecto y a ningún otro
+        (``_exclusive_model_ids``). Es la regla original y no cambia.
+    (b) **Sin blueprint** (``model_id`` nulo): fila en ``project_managed_databases`` para el
+        proyecto. La asignación es explícita a UN proyecto (UNIQUE en la base); una base sin
+        asignar no es de nadie, nunca "de todos".
+
+    El ``model_id IS NULL`` de (b) es lo que hace que MANDE el blueprint: si una base con
+    blueprint de otro proyecto conserva una fila directa vieja, esa fila no le da acceso al
+    proyecto de la fila, y no hay dos fuentes de verdad para la misma base.
+    """
+    from app.models.managed_database import ManagedDatabase
+    from app.models.project import ProjectDatabaseModel, ProjectManagedDatabase
+
+    exclusivos = _exclusive_model_ids(session)
+    por_blueprint = (
+        session.query(ManagedDatabase.id.label("database_id"))
+        .join(ProjectDatabaseModel, ProjectDatabaseModel.model_id == ManagedDatabase.model_id)
+        .filter(
+            ProjectDatabaseModel.project_id == project_id,
+            ManagedDatabase.model_id.in_(session.query(exclusivos.c.model_id)),
+        )
+    )
+    por_asignacion_directa = (
+        session.query(ManagedDatabase.id.label("database_id"))
+        .join(
+            ProjectManagedDatabase,
+            ProjectManagedDatabase.managed_database_id == ManagedDatabase.id,
+        )
+        .filter(
+            ProjectManagedDatabase.project_id == project_id,
+            ManagedDatabase.model_id.is_(None),
+        )
+    )
+    return por_blueprint.union(por_asignacion_directa).subquery()
+
+
 def reachable_databases(actor: Actor, capability: Capability) -> list[ReachableDatabase]:
     """
     Las bases que el agente alcanza: proyecto del token **Y** entorno permite **Y** base con
@@ -136,31 +179,26 @@ def reachable_databases(actor: Actor, capability: Capability) -> list[ReachableD
     from app.models.database_model import DatabaseModel
     from app.models.environment import Environment
     from app.models.managed_database import ManagedDatabase
-    from app.models.project import ProjectDatabaseModel
     from app.models.server import Server
 
     assert_agent_scope(actor, capability)
 
     session = Database().get_declarative_base_session()
     try:
-        # Es la mitad del arreglo de la fuga cross-proyecto: ver ``_exclusive_model_ids``.
-        exclusivos = _exclusive_model_ids(session)
+        pertenecientes = _project_database_ids(session, actor.project_id)
         filas = (
             session.query(ManagedDatabase, Server, DatabaseModel, Environment)
             .join(Server, Server.id == ManagedDatabase.server_id)
-            .join(DatabaseModel, DatabaseModel.id == ManagedDatabase.model_id)
+            # OUTER: el blueprint es opcional; una base asignada directo no tiene.
+            .outerjoin(DatabaseModel, DatabaseModel.id == ManagedDatabase.model_id)
             .join(Environment, Environment.id == ManagedDatabase.environment_id)
-            .join(
-                ProjectDatabaseModel,
-                ProjectDatabaseModel.model_id == ManagedDatabase.model_id,
-            )
             .filter(
-                # Eje 3 — el proyecto del token. Es un JOIN y no un filtro posterior: así una
-                # base de otro proyecto simplemente no está, en vez de estar y ser negada.
-                ProjectDatabaseModel.project_id == actor.project_id,
-                # …y su blueprint no puede estar compartido con otro proyecto. Las dos
-                # condiciones juntas son el alcance real; la primera sola es la fuga.
-                ManagedDatabase.model_id.in_(session.query(exclusivos.c.model_id)),
+                # Eje 3 — el proyecto del token, con la regla única de ``_project_database_ids``
+                # (blueprint exclusivo o asignación directa). Es un filtro de la misma consulta y
+                # no uno posterior: una base de otro proyecto simplemente no está, en vez de estar
+                # y ser negada. Su pieza de blueprint compartido es la mitad del arreglo de la
+                # fuga cross-proyecto.
+                ManagedDatabase.id.in_(session.query(pertenecientes.c.database_id)),
                 # Ejes 6, 7 y 8.
                 Environment.allows_agent_access.is_(True),
                 ManagedDatabase.agent_access_allowed.is_(True),
@@ -242,7 +280,7 @@ def resolve_agent_database(
     1. ``MCP_ENABLED`` — lo corta ``authenticate_agent`` antes de llegar acá.
     2. Scope del token — ``assert_agent_scope``, sin leer nada.
     3. **Pertenencia al proyecto** — en la MISMA consulta que trae la fila, con el mismo criterio
-       que el listado (blueprint exclusivo del proyecto). Una base de otro proyecto y una que no
+       que el listado (``_project_database_ids``: blueprint exclusivo o asignación directa). Una base de otro proyecto y una que no
        existe responden igual, ``mcp.not_found``, y con el mismo número de consultas.
     4. Credencial de solo lectura **registrada y verificada hace menos de**
        ``MCP_READONLY_MAX_AGE_DAYS`` — fail-closed y sin fallback a pseudo-root, con ningún flag.
@@ -260,7 +298,6 @@ def resolve_agent_database(
     from app.models.enums import ProvisionStatus
     from app.models.environment import Environment
     from app.models.managed_database import ManagedDatabase
-    from app.models.project import ProjectDatabaseModel
     from app.models.server import Server
 
     assert_agent_scope(actor, capability)
@@ -270,22 +307,17 @@ def resolve_agent_database(
 
     session = Database().get_declarative_base_session()
     try:
-        exclusivos = _exclusive_model_ids(session)
+        pertenecientes = _project_database_ids(session, actor.project_id)
         fila = (
             session.query(ManagedDatabase, Server, DatabaseModel, Environment)
             .join(Server, Server.id == ManagedDatabase.server_id)
-            .join(DatabaseModel, DatabaseModel.id == ManagedDatabase.model_id)
-            .join(
-                ProjectDatabaseModel,
-                ProjectDatabaseModel.model_id == ManagedDatabase.model_id,
-            )
+            .outerjoin(DatabaseModel, DatabaseModel.id == ManagedDatabase.model_id)
             # OUTER join: una base sin entorno tiene que llegar hasta el eje 5 y negarse ahí con
             # su código, no desaparecer como si fuera de otro proyecto.
             .outerjoin(Environment, Environment.id == ManagedDatabase.environment_id)
             .filter(
                 ManagedDatabase.id == database_id,
-                ProjectDatabaseModel.project_id == actor.project_id,
-                ManagedDatabase.model_id.in_(session.query(exclusivos.c.model_id)),
+                ManagedDatabase.id.in_(session.query(pertenecientes.c.database_id)),
             )
             .first()
         )
