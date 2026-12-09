@@ -345,6 +345,8 @@ def authenticate_agent(request: Request) -> Actor:
         scopes=fila.scopes,
         project_id=fila.project_id,
         issuer=emisor,
+        # Se lee de la fila en CADA request, como los scopes: revocar el permiso rige ya.
+        can_read_unassigned_databases=bool(fila.can_read_unassigned_databases),
     )
     # Con el actor YA resuelto: la fila queda ``actor_type='api_token'`` y
     # ``api_token_id=<pk>``. Con ``admin=None`` (la versión anterior) el filtro forense

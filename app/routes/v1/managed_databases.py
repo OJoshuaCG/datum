@@ -31,7 +31,6 @@ from app.exceptions import AppHttpException
 from app.models.enums import EngineType, ProvisionStatus
 from app.schemas.managed_database import (
     AgentAccessIn,
-    AgentProjectIn,
     AdoptDatabaseIn,
     DataCredentialOut,
     ManagedDatabaseCreate,
@@ -290,41 +289,6 @@ def set_agent_access(actor: EnvironmentsWrite, db_id: int, payload: AgentAccessI
             admin=actor,
         ),
         message="Acceso de agentes actualizado.",
-    )
-
-
-@router.put("/{db_id}/agent-project", response_model=ApiResponse[ManagedDatabaseOut])
-def assign_agent_project(actor: EnvironmentsWrite, db_id: int, payload: AgentProjectIn):
-    """
-    Asigna una base SIN blueprint a UN proyecto: solo los tokens de ese proyecto la ven (MCP).
-
-    Una base adoptada sin blueprint no tiene otro camino de pertenencia y es invisible para todo
-    token hasta que se asigna. Nunca queda "visible para todos". No abre la base: siguen
-    mandando el entorno, el opt-in de ``agent-access``, el veto y la credencial de solo lectura.
-
-    Mismo rol que ``agent-access`` (``environments.write``, solo ``security_officer``): decide
-    qué agentes leen la estructura de la base, y es dato de política por la misma razón. Rechaza
-    (409) una base con blueprint —manda el blueprint— y una ya asignada a otro proyecto —hay que
-    quitarla primero—. Se audita fail-closed; repetir la misma asignación es una no-op.
-    """
-    return success(
-        data=ManagedDatabaseController().assign_agent_project(
-            db_id, project_id=payload.project_id, admin=actor
-        ),
-        message="Proyecto de agentes asignado.",
-    )
-
-
-@router.delete("/{db_id}/agent-project", response_model=ApiResponse[ManagedDatabaseOut])
-def clear_agent_project(actor: EnvironmentsWrite, db_id: int):
-    """
-    Quita la asignación directa de la base a su proyecto: vuelve a ser invisible para todo token.
-
-    Mismo rol que la asignación. Sin asignación previa es una no-op.
-    """
-    return success(
-        data=ManagedDatabaseController().clear_agent_project(db_id, admin=actor),
-        message="Proyecto de agentes quitado.",
     )
 
 

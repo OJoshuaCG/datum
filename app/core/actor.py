@@ -115,6 +115,11 @@ class Actor:
     #: ``token_id`` (la parte PÚBLICA del bearer) y de ``id`` (el del EMISOR) porque la auditoría
     #: persiste los tres con significados distintos. ``None`` en los demás.
     token_pk: int | None = None
+    #: Solo en tokens de agente: el permiso "ver bases de datos sin proyecto asignado". Una base
+    #: sin blueprint no tiene proyecto (el proyecto se hereda del blueprint); solo un token con
+    #: este flag la alcanza, y aun así siguen valiendo entorno, opt-in y veto. ``False`` por
+    #: defecto: fail-closed para quien arme un actor por otro camino.
+    can_read_unassigned_databases: bool = False
 
     def has(self, capability: Capability) -> bool:
         """La única pregunta que hace el gate de capacidad."""
@@ -198,6 +203,7 @@ def token_actor(
     scopes: str,
     project_id: int,
     issuer: Actor | None = None,
+    can_read_unassigned_databases: bool = False,
 ) -> Actor:
     """
     Actor de un token de API (servidor MCP).
@@ -225,6 +231,8 @@ def token_actor(
         token_id=token_id,
         project_id=project_id,
         issuer=issuer,
+        # ``is True``: un valor raro (``None``, un entero de una fila manipulada) no abre nada.
+        can_read_unassigned_databases=can_read_unassigned_databases is True,
     )
 
 

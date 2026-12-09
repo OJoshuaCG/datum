@@ -1,5 +1,10 @@
 # Plan 16 — Bases sin blueprint visibles para agentes (MCP)
 
+> **REEMPLAZADO por el [plan 18](18-bases-sin-blueprint-por-permiso-de-token.md).** La asignación
+> directa base→proyecto (`project_managed_databases`, `PUT`/`DELETE .../agent-project`) contradice
+> la regla del dueño: *los proyectos son dueños de blueprints, no de bases*. Se retiró; lo que
+> sigue queda como historia de la decisión y NO describe el código vigente.
+
 ## Problema
 
 Hoy el gate del MCP (`app/controllers/target_resolution.py`) decide a qué proyecto pertenece una

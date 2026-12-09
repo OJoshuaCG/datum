@@ -4020,11 +4020,12 @@ bearer y sin abrir una terminal nueva.
 Requiere `access.admin`, CSRF y step-up (todo método no seguro lo exige).
 
 ```json
-{ "scopes": ["blueprints.read", "databases.read"] }
+{ "scopes": ["blueprints.read", "databases.read"], "can_read_unassigned_databases": false }
 ```
 
-- **Solo `scopes`**, y la lista es el **reemplazo completo** (no suma ni resta). Cualquier otro
-  campo (`name`, `project_id`, …) es 422.
+- **Solo `scopes` y `can_read_unassigned_databases`**, ambos opcionales pero al menos uno (si no,
+  422). `scopes` es el **reemplazo completo** (no suma ni resta); lo que no se manda no cambia.
+  Cualquier otro campo (`name`, `project_id`, …) es 422.
 - Respuesta 200: `ApiResponse[ApiTokenOut]` (el token con sus scopes nuevos, **sin secreto**).
 - Se valida contra el **techo de agente**, igual que el alta.
 - Auditoría: `api_token.update` con `scopes=[antes]->[después]`.
@@ -6300,9 +6301,18 @@ Todo detrás de `access.admin`. El `POST` tiene límite de tasa
   "project_id": 4,              // OBLIGATORIO, >= 1
   "scopes": [],                 // opcional; VACÍO ⇒ ["blueprints.read"]
   "expires_in_days": 30,        // opcional, >= 1; OMITIDO ⇒ 90 días (no "sin vencimiento")
-  "note": "Pipeline de nightly" // opcional
+  "note": "Pipeline de nightly", // opcional
+  "can_read_unassigned_databases": false // opcional, default false (ver abajo)
 }
 ```
+
+`can_read_unassigned_databases` (boolean) es el permiso «ver bases de datos sin proyecto asignado»:
+una base sin blueprint no tiene proyecto y solo un token con esto en `true` la alcanza (siguen
+valiendo entorno con agentes, opt-in por base y veto). Se devuelve en `ApiTokenOut` (listado, alta
+y PATCH) y se cambia con `PATCH /api-tokens/{id}` (`{"can_read_unassigned_databases": true}`, solo o
+junto con `scopes`; `{}` es 422). Apagarlo lo puede quien edita el token; **prenderlo exige `environments.write` o `access.admin`**
+(403 `access.forbidden` si no, en el alta y en el PATCH); activarlo
+deja rastro fail-closed y todo cambio se audita con antes→después.
 
 ```jsonc
 // POST — respuesta 201
@@ -6313,6 +6323,7 @@ Todo detrás de `access.admin`. El `POST` tiene límite de tasa
     "name": "ci-tienda-retail",
     "scopes": ["blueprints.read"],             // los EFECTIVOS — ver abajo
     "project_id": 4,
+    "can_read_unassigned_databases": false,
     "expires_at": "2026-10-09T12:00:00Z",
     "last_used_at": null,
     "revoked_at": null,
@@ -6627,22 +6638,6 @@ PUT   /managed-databases/{id}/agent-access   {"allowed": true, "blocked": false}
 
 En el `PUT`, **`allowed` y `blocked` son los dos obligatorios**: no hay forma parcial, y mandar
 solo `{"allowed": true}` da 422.
-
-**Bases sin blueprint.** La condición 1 se cumple por blueprint exclusivo **o** por asignación
-directa a un solo proyecto (`project_managed_databases`, solo si `model_id` es nulo; si la base
-tiene blueprint, manda el blueprint):
-
-```
-PUT    /managed-databases/{id}/agent-project   {"project_id": 3}
-DELETE /managed-databases/{id}/agent-project
-```
-
-Mismo rol (`environments.write`). 409 `project.database_has_blueprint` si la base tiene blueprint,
-409 `project.database_already_assigned` si ya es de otro proyecto (quitarla primero), 404
-`project.not_found`. Asignar es idempotente y se audita fail-closed; quitar, best-effort. Asignar no
-abre la base: siguen valiendo entorno, opt-in, veto y credencial de solo lectura.
-`ManagedDatabaseOut` suma `agent_project_id` (`null` = sin asignación directa), que se completa en
-listado, detalle y estos endpoints.
 
 Encender el flag del entorno **exige `confirm_slug`**: habilita una superficie de lectura nueva
 sobre bases de terceros, así que cuenta como debilitamiento de la política igual que apagar el

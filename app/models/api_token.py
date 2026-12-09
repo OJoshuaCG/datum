@@ -28,7 +28,7 @@ la evidencia de qué tokens lo alcanzaban.
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin
@@ -76,6 +76,18 @@ class ApiToken(Base, TimestampMixin):
         nullable=False,
         index=True,
         comment="Proyecto que el token alcanza. NOT NULL: un token sin proyecto sería global",
+    )
+
+    can_read_unassigned_databases: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+        comment=(
+            "Permiso 'ver bases de datos sin proyecto asignado': las bases sin blueprint no "
+            "tienen proyecto y solo un token con esto en 1 las alcanza (entorno, opt-in y veto "
+            "siguen valiendo). 0 = solo bases con blueprint del proyecto del token"
+        ),
     )
 
     expires_at: Mapped[datetime] = mapped_column(

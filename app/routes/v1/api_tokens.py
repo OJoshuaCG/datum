@@ -44,6 +44,9 @@ def create_api_token(request: Request, actor: AccessAdminOrOwnTokens, payload: A
     """
     Emite un token y devuelve el bearer **una sola vez**.
 
+    ``can_read_unassigned_databases`` (default false) le da alcance a las bases SIN blueprint, que
+    no tienen proyecto; activarlo en el alta se audita igual que en el PATCH.
+
     Con ``tokens.own`` sin ``access.admin`` (autoservicio), los scopes tienen que estar dentro de lo
     que el emisor puede hoy y el emisor tiene que poder ver el proyecto (403 ``access.forbidden`` /
     422 ``project.not_found``).
@@ -73,7 +76,11 @@ def create_api_token(request: Request, actor: AccessAdminOrOwnTokens, payload: A
 @router.patch("/{token_pk}", response_model=ApiResponse[ApiTokenOut])
 def update_api_token(actor: AccessAdminOrOwnTokens, token_pk: int, payload: ApiTokenUpdate):
     """
-    Reemplaza los **scopes** del token, sin reemitirlo: el bearer no cambia.
+    Reemplaza los **scopes** del token y/o cambia su permiso ``can_read_unassigned_databases``
+    ("ver bases sin proyecto asignado"), sin reemitirlo: el bearer no cambia. Hay que mandar al
+    menos uno de los dos (422 si ninguno); lo que no se manda no cambia. Activar el permiso deja
+    rastro ``api_token.unassigned_databases_grant`` (fail-closed) y todo cambio de valor deja
+    ``api_token.unassigned_databases_change`` con antes→después.
 
     Lista completa (no suma/resta) y se valida contra el **techo de agente**, igual que el alta:
     422 `api_token.scope_not_allowed` con `allowed`. Lista vacía es 422; un token revocado es
@@ -89,7 +96,7 @@ def update_api_token(actor: AccessAdminOrOwnTokens, token_pk: int, payload: ApiT
         data=ApiTokenController().update_token(
             token_pk, payload.model_dump(), admin=actor, owner_scope=owner_scope_of(actor)
         ),
-        message="Scopes del token actualizados.",
+        message="Token actualizado.",
     )
 
 

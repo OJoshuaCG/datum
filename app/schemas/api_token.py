@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ApiTokenCreate(BaseModel):
@@ -31,11 +31,21 @@ class ApiTokenCreate(BaseModel):
         None, ge=1, description="Default y tope: MCP_TOKEN_MAX_TTL_DAYS (90). Sin perpetuos"
     )
     note: str | None = None
+    can_read_unassigned_databases: bool = Field(
+        False,
+        description=(
+            "Permiso 'ver bases de datos sin proyecto asignado'. Una base sin blueprint no tiene "
+            "proyecto (el proyecto se hereda del blueprint); con esto en true el token también "
+            "alcanza esas bases, siempre sujetas a entorno con agentes, opt-in por base y sin "
+            "veto. Las bases CON blueprint siguen la regla de siempre. Default false. Prenderlo exige environments.write o access.admin"
+        ),
+    )
 
 
 class ApiTokenUpdate(BaseModel):
     """
-    Edición de un token existente: **solo ``scopes``**, reemplazo completo de la lista.
+    Edición de un token existente: ``scopes`` (reemplazo completo de la lista) y/o
+    ``can_read_unassigned_databases``. Hay que mandar al menos uno; lo que no se manda no cambia.
 
     Nombre, TTL, proyecto y secreto no se tocan: los scopes viven en la fila y no dentro del
     bearer, así que ampliarlos no obliga a reemitir ni a redistribuir el secreto. Lista vacía
@@ -46,11 +56,26 @@ class ApiTokenUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    scopes: list[str] = Field(
-        ...,
+    scopes: list[str] | None = Field(
+        None,
         min_length=1,
         description="Lista COMPLETA de scopes. Se valida contra el techo de agente",
     )
+    can_read_unassigned_databases: bool | None = Field(
+        None,
+        description=(
+            "Permiso 'ver bases de datos sin proyecto asignado'. Una base sin blueprint no tiene "
+            "proyecto (el proyecto se hereda del blueprint); con esto en true el token también "
+            "alcanza esas bases, siempre sujetas a entorno con agentes, opt-in por base y sin "
+            "veto. Las bases CON blueprint siguen la regla de siempre. Omitirlo deja el valor actual. Prenderlo exige environments.write o access.admin; apagarlo no"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _require_at_least_one_field(self):
+        if self.scopes is None and self.can_read_unassigned_databases is None:
+            raise ValueError("Mandá al menos 'scopes' o 'can_read_unassigned_databases'.")
+        return self
 
 
 class ApiTokenOut(BaseModel):
@@ -66,6 +91,7 @@ class ApiTokenOut(BaseModel):
     name: str
     scopes: list[str]
     project_id: int
+    can_read_unassigned_databases: bool = False
     expires_at: datetime
     last_used_at: datetime | None = None
     revoked_at: datetime | None = None

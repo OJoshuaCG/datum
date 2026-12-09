@@ -210,18 +210,6 @@ class ManagedDatabaseOut(BaseModel):
             "true la base queda cerrada a agentes aunque el opt-in esté en true"
         ),
     )
-    agent_project_id: int | None = Field(
-        None,
-        description=(
-            "Proyecto al que se asignó DIRECTO esta base (solo bases sin blueprint; lo escribe "
-            "PUT /managed-databases/{id}/agent-project). Es lo que le da alcance a los tokens "
-            "de ese proyecto. null = sin asignación directa: la base pertenece a un proyecto "
-            "por su blueprint, o a ninguno (invisible para agentes). Se completa en el listado, "
-            "el detalle, el PATCH y los endpoints de agent-access/agent-project; en las demás "
-            "respuestas (alta, adopción, listados por usuario o blueprint) viene null SIN "
-            "significar 'sin asignar'"
-        ),
-    )
     created_at: datetime
     updated_at: datetime
     migration: MigrationOutcomeOut | None = Field(
@@ -286,19 +274,6 @@ class AgentAccessIn(BaseModel):
         ...,
         description=(
             "Veto de emergencia. GANA sobre 'allowed' y no tiene override: ni force, ni nada"
-        ),
-    )
-
-
-class AgentProjectIn(BaseModel):
-    """Proyecto al que se asigna, de forma directa, una base sin blueprint."""
-
-    project_id: int = Field(
-        ...,
-        ge=1,
-        description=(
-            "Único proyecto cuyos tokens de agente podrán ver la base (si el entorno, el "
-            "opt-in y la credencial de solo lectura lo permiten)"
         ),
     )
 

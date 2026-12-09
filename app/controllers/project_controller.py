@@ -21,7 +21,7 @@ from app.core.database import Database
 from app.core.environments import DB_HOST, DB_NAME, DB_PASS, DB_PORT, DB_USER
 from app.exceptions import AppHttpException
 from app.models.database_model import DatabaseModel
-from app.models.project import Project, ProjectDatabaseModel, ProjectManagedDatabase
+from app.models.project import Project, ProjectDatabaseModel
 from app.services import audit
 from app.services import project_catalog as project_codes
 
@@ -234,12 +234,6 @@ class ProjectController:
                 .filter(ProjectDatabaseModel.project_id == project_id)
                 .delete(synchronize_session=False)
             )
-            # Las bases asignadas directo dejan de pertenecer al proyecto (las bases quedan
-            # intactas y vuelven a ser invisibles para agentes). Explícito por lo mismo que el
-            # DELETE de arriba: SQLite no aplica el CASCADE.
-            session.query(ProjectManagedDatabase).filter(
-                ProjectManagedDatabase.project_id == project_id
-            ).delete(synchronize_session=False)
             session.delete(project)
             session.commit()
         finally:

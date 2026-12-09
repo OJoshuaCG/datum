@@ -291,6 +291,85 @@ def _ttl_too_long_for_data(dias: int) -> AppHttpException:
     )
 
 
+ACTION_UNASSIGNED_DATABASES_CHANGE = "api_token.unassigned_databases_change"
+
+
+def _require_editor_may_enable_unassigned_databases(
+    admin, *, token_issuer_id: int | None, already_enabled: bool
+) -> None:
+    """
+    Prender ``can_read_unassigned_databases`` exige ``environments.write`` o ``access.admin``.
+
+    El permiso saca al token del acotado por proyecto (alcanza las bases sin blueprint de TODOS),
+    así que no puede quedar al alcance de ``tokens.own``, que tienen los tres roles. Mismo nivel
+    que exigía la asignación directa que reemplaza (``environments.write``).
+
+    Aplica al PRENDER (alta con true, o false→true) y a MANTENERLO prendido al editar un token que
+    el editor no emitió: sin eso, quien no puede prenderlo podría reafirmarlo sobre el token de
+    otro sin que el emisor intervenga. El emisor que ya lo tiene prendido y lo reafirma en su
+    propio token no cambia nada y no lo necesita. Apagarlo nunca pasa por acá.
+
+    ``token_issuer_id`` es ``None`` en el alta (el token es del propio editor). Mismo 403 genérico
+    que el resto.
+    """
+    from app.core.actor import identity_of
+
+    capability_check = getattr(admin, "has", None)
+    editor_holds_the_capability = callable(capability_check) and (
+        capability_check(Capability.ENVIRONMENTS_WRITE)
+        or capability_check(Capability.ACCESS_ADMIN_CAP)
+    )
+    if editor_holds_the_capability:
+        return
+    editor_id, _ = identity_of(admin)
+    editor_is_the_issuer = token_issuer_id is None or (
+        editor_id is not None and editor_id == token_issuer_id
+    )
+    if already_enabled and editor_is_the_issuer:
+        return
+    raise AppHttpException(
+        message=(
+            "Dar a un token el permiso de ver bases sin proyecto asignado requiere permiso "
+            "para administrar entornos."
+        ),
+        status_code=403,
+        public_context={"code": CODE_FORBIDDEN},
+    )
+
+
+def _record_intent_to_grant_unassigned_databases(admin) -> None:
+    """
+    Intención FAIL-CLOSED de dar el permiso: si el rastro no se persiste, no se otorga.
+
+    Solo al ACTIVAR. Quitarlo achica el alcance, y que un fallo de auditoría impidiera revocarlo
+    dejaría al operador sin poder cerrar una puerta. Mismo criterio que los scopes de datos.
+    """
+    audit.record_intent(
+        "api_token.unassigned_databases_grant",
+        admin=admin,
+        target_type="api_token",
+        touched_engine=False,
+        detail="INTENT otorgar a un token el permiso de ver bases sin proyecto asignado",
+    )
+
+
+def _record_unassigned_databases_change(
+    admin, *, token_pk: int, token_id: str, before: bool, after: bool, issuer_id, owner_scope
+) -> None:
+    """Quién, cuándo (``audit_log.created_at``), valor anterior y nuevo. Sin secreto ni HMAC."""
+    audit.record(
+        ACTION_UNASSIGNED_DATABASES_CHANGE,
+        admin=admin,
+        target_type="api_token",
+        target_id=token_pk,
+        touched_engine=False,
+        detail=(
+            f"token={token_id} can_read_unassigned_databases={before}->{after} "
+            f"emisor={issuer_id} modo={_audit_mode(owner_scope)}"
+        ),
+    )
+
+
 class ApiTokenController:
     def _session(self):
         from app.core.database import Database
@@ -319,6 +398,7 @@ class ApiTokenController:
             "name": t.name,
             "scopes": efectivos,
             "project_id": t.project_id,
+            "can_read_unassigned_databases": bool(t.can_read_unassigned_databases),
             "expires_at": t.expires_at,
             "last_used_at": t.last_used_at,
             "revoked_at": t.revoked_at,
@@ -396,6 +476,13 @@ class ApiTokenController:
             if dias > MCP_DATA_TOKEN_MAX_TTL_DAYS:
                 raise _ttl_too_long_for_data(dias)
 
+        can_read_unassigned = data.get("can_read_unassigned_databases") is True
+        if can_read_unassigned:
+            _require_editor_may_enable_unassigned_databases(
+                admin, token_issuer_id=None, already_enabled=False
+            )
+            _record_intent_to_grant_unassigned_databases(admin)
+
         token_id, secreto, bearer = mint()
         admin_id, _ = identity_of(admin)
         session = self._session()
@@ -415,6 +502,7 @@ class ApiTokenController:
                 name=data["name"],
                 scopes=",".join(sorted(set(validos))),
                 project_id=int(project_id),
+                can_read_unassigned_databases=can_read_unassigned,
                 expires_at=_utcnow() + timedelta(days=dias),
                 created_by_admin_id=admin_id,
                 note=data.get("note"),
@@ -443,9 +531,20 @@ class ApiTokenController:
             detail=(
                 f"token={token_id} nombre='{data['name']}' proyecto={project_id} "
                 f"scopes=[{','.join(validos)}] ttl={dias}d "
+                f"sin_proyecto={can_read_unassigned} "
                 f"emisor={admin_id} modo={_audit_mode(owner_scope)}"
             ),
         )
+        if can_read_unassigned:
+            _record_unassigned_databases_change(
+                admin,
+                token_pk=salida["id"],
+                token_id=token_id,
+                before=False,
+                after=True,
+                issuer_id=admin_id,
+                owner_scope=owner_scope,
+            )
         # El bearer viaja SOLO acá. `_serialize` no lo tiene, así que ningún listado posterior
         # puede devolverlo ni por accidente.
         return {**salida, "token": bearer}
@@ -497,7 +596,8 @@ class ApiTokenController:
         self, token_pk: int, data: dict, *, admin, owner_scope: int | None = None
     ) -> dict:
         """
-        Reemplaza los ``scopes`` de un token existente. **Solo los scopes**.
+        Reemplaza los ``scopes`` de un token existente y/o cambia su permiso
+        ``can_read_unassigned_databases``; lo que no viene en ``data`` no cambia. **Nada más**.
 
         Los scopes viven en la fila y ``mcp_auth.authenticate`` la lee en cada request, sin
         caché: el cambio rige desde la llamada siguiente y el bearer no cambia, así que no hay
@@ -512,10 +612,21 @@ class ApiTokenController:
         antes del 409, y los scopes que se AGREGAN tienen que estar dentro de lo que el editor
         puede hoy (``_require_scopes_within_issuer_ceiling``).
 
+        El permiso ``can_read_unassigned_databases`` rige desde la request siguiente (se lee de la
+        fila en cada una). Activarlo deja una intención fail-closed y todo cambio de valor deja
+        ``api_token.unassigned_databases_change`` con antes→después; repetir el valor actual no es
+        un cambio y no audita. Apagarlo lo puede quien edita el token; prenderlo exige ``environments.write`` o
+        ``access.admin`` (``_require_editor_may_enable_unassigned_databases``).
+
         La auditoría registra scopes antes→después, quién lo editó y de quién es el token; ni
         secreto ni HMAC.
         """
-        validos = sorted(set(_validate_scopes(data["scopes"], admin=admin)))
+        scopes_requested = data.get("scopes")
+        scopes_are_changing = scopes_requested is not None
+        requested_unassigned = data.get("can_read_unassigned_databases")
+        validos: list[str] = []
+        if scopes_are_changing:
+            validos = sorted(set(_validate_scopes(scopes_requested, admin=admin)))
         session = self._session()
         try:
             fila = session.get(ApiToken, token_pk)
@@ -530,33 +641,51 @@ class ApiTokenController:
             # Los EFECTIVOS de antes, igual que los muestra `_serialize`, para que el rastro diga
             # lo que el token podía hacer y no un string crudo de la fila.
             antes = sorted(c.value for c in parse_stored_scopes(fila.scopes))
-            data_scopes_before = {
-                Capability(v) for v in antes if Capability(v) in AGENT_DATA_EXCEPTIONS
-            }
-            data_scopes_added = sorted(
-                (
-                    Capability(v)
-                    for v in validos
-                    if Capability(v) in AGENT_DATA_EXCEPTIONS
-                    and Capability(v) not in data_scopes_before
-                ),
-                key=lambda capability: capability.value,
-            )
-            if owner_scope is not None:
-                _require_scopes_within_issuer_ceiling(
-                    admin,
-                    validos,
-                    already_held=frozenset(Capability(v) for v in antes),
+            if scopes_are_changing:
+                data_scopes_before = {
+                    Capability(v) for v in antes if Capability(v) in AGENT_DATA_EXCEPTIONS
+                }
+                data_scopes_added = sorted(
+                    (
+                        Capability(v)
+                        for v in validos
+                        if Capability(v) in AGENT_DATA_EXCEPTIONS
+                        and Capability(v) not in data_scopes_before
+                    ),
+                    key=lambda capability: capability.value,
                 )
-            _require_editor_may_add_data_scopes(admin, fila, data_scopes_added)
-            if _data_token_ttl_cap_is_active() and _has_data_scope(validos):
-                latest_allowed_expiry = _utcnow() + timedelta(days=MCP_DATA_TOKEN_MAX_TTL_DAYS)
-                if fila.expires_at > latest_allowed_expiry:
-                    # La vida restante cuenta: agregar datos a un token de 90 días lo dejaría
-                    # leyendo filas 90 días. Hay que emitir otro (o esperar a que le queden <=
-                    # el tope).
-                    raise _ttl_too_long_for_data(0)
-            fila.scopes = ",".join(validos)
+                if owner_scope is not None:
+                    _require_scopes_within_issuer_ceiling(
+                        admin,
+                        validos,
+                        already_held=frozenset(Capability(v) for v in antes),
+                    )
+                _require_editor_may_add_data_scopes(admin, fila, data_scopes_added)
+                if _data_token_ttl_cap_is_active() and _has_data_scope(validos):
+                    latest_allowed_expiry = _utcnow() + timedelta(days=MCP_DATA_TOKEN_MAX_TTL_DAYS)
+                    if fila.expires_at > latest_allowed_expiry:
+                        # La vida restante cuenta: agregar datos a un token de 90 días lo dejaría
+                        # leyendo filas 90 días. Hay que emitir otro (o esperar a que le queden <=
+                        # el tope).
+                        raise _ttl_too_long_for_data(0)
+                fila.scopes = ",".join(validos)
+            else:
+                validos = antes
+            unassigned_before = bool(fila.can_read_unassigned_databases)
+            unassigned_after = (
+                unassigned_before if requested_unassigned is None else requested_unassigned is True
+            )
+            unassigned_is_changing = unassigned_after != unassigned_before
+            if requested_unassigned is True:
+                _require_editor_may_enable_unassigned_databases(
+                    admin,
+                    token_issuer_id=fila.created_by_admin_id,
+                    already_enabled=unassigned_before,
+                )
+            if unassigned_is_changing and unassigned_after:
+                _record_intent_to_grant_unassigned_databases(admin)
+            if unassigned_is_changing:
+                fila.can_read_unassigned_databases = unassigned_after
             token_owner_id = fila.created_by_admin_id
             session.commit()
             session.refresh(fila)
@@ -576,4 +705,14 @@ class ApiTokenController:
                 f"emisor={token_owner_id} modo={_audit_mode(owner_scope)}"
             ),
         )
+        if unassigned_is_changing:
+            _record_unassigned_databases_change(
+                admin,
+                token_pk=token_pk,
+                token_id=salida["token_id"],
+                before=unassigned_before,
+                after=unassigned_after,
+                issuer_id=token_owner_id,
+                owner_scope=owner_scope,
+            )
         return salida
