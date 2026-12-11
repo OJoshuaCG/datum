@@ -14,6 +14,7 @@ con la misma disciplina de restauración de ``test_startup_guards.py``.
 """
 
 import importlib
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -1061,6 +1062,75 @@ def test_a_scope_the_token_never_had_is_403_and_does_not_name_it(probe, owner_is
     assert response.status_code == 403
     public_context = _public_context(response)
     assert public_context == {"code": CODE_INTEGRATION_SCOPE_MISSING}
+
+
+class _ListHandler(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.messages: list[str] = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+@pytest.fixture
+def scope_log(monkeypatch):
+    # ``get_logger`` pone ``propagate=False``: ``caplog`` no ve nada. Se intercepta el logger.
+    import app.core.integration_auth as integration_auth_module
+
+    handler = _ListHandler()
+    test_logger = logging.getLogger("test.integration_auth.scope_missing")
+    test_logger.setLevel(logging.DEBUG)
+    test_logger.propagate = False
+    test_logger.handlers = [handler]
+    monkeypatch.setattr(integration_auth_module, "logger", test_logger)
+    return handler
+
+
+def _scope_missing_lines(handler: _ListHandler) -> list[str]:
+    return [line for line in handler.messages if "event=integration_scope_missing" in line]
+
+
+def test_a_scope_never_granted_logs_token_required_scope_and_reason(
+    probe, owner_issuer, scope_log
+):
+    minted = _make_token(owner_issuer, [READ_SCOPE], name="pipeline-ci")
+
+    response = probe.post(PROBE_WRITE_PATH, headers=_bearer(minted.bearer))
+
+    assert response.status_code == 403
+    # La respuesta sigue opaca: el detalle es solo para el log del operador.
+    assert _public_context(response) == {"code": CODE_INTEGRATION_SCOPE_MISSING}
+    (line,) = _scope_missing_lines(scope_log)
+    assert f"token={minted.public_id}" in line
+    assert 'name="pipeline-ci"' in line
+    assert f"required={CREATE_SCOPE}" in line
+    assert "reason=not_granted" in line
+
+
+def test_a_suspended_scope_logs_reason_suspended(probe, client, failure_cap, scope_log):
+    failure_cap(GENEROUS_FAILURE_CAP)
+    issuer_id = _create_issuer("emisor-log-suspendido", "owner")
+    minted = _make_token(issuer_id, [READ_SCOPE, CREATE_SCOPE])
+    _set_user_column(issuer_id, "gateway_role", "viewer")
+
+    response = probe.post(PROBE_WRITE_PATH, headers=_bearer(minted.bearer))
+
+    assert response.status_code == 403
+    (line,) = _scope_missing_lines(scope_log)
+    assert f"required={CREATE_SCOPE}" in line
+    assert "reason=suspended" in line
+
+
+def test_the_scope_missing_log_escapes_a_quote_in_the_token_name(
+    probe, owner_issuer, scope_log
+):
+    minted = _make_token(owner_issuer, [READ_SCOPE], name='x" level=ERROR fake="y')
+
+    probe.post(PROBE_WRITE_PATH, headers=_bearer(minted.bearer))
+
+    (line,) = _scope_missing_lines(scope_log)
+    assert 'name="x\\" level=ERROR fake=\\"y"' in line
 
 
 def test_an_out_of_vocabulary_stored_scope_is_inert_and_does_not_break_the_token(

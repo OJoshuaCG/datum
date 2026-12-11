@@ -74,6 +74,7 @@ from app.core.environments import (
     INTEGRATION_WRITE_RATE_LIMIT,
 )
 from app.core.integration_token_format import parse_integration_bearer
+from app.core.logger import escape_quoted_value, get_logger
 from app.core.limiter import (
     INTEGRATION_BUCKET_BASE,
     INTEGRATION_BUCKET_DESTRUCTIVE,
@@ -107,6 +108,12 @@ from app.services.integration_scope_catalog import (
     integration_scope_spec,
     parse_stored_integration_scopes,
 )
+
+logger = get_logger(__name__)
+
+#: Why a scope check failed, for the operator's log line only (never the response).
+SCOPE_MISSING_REASON_NOT_GRANTED = "not_granted"
+SCOPE_MISSING_REASON_SUSPENDED = "suspended"
 
 #: How often, at most, ``last_used_at`` is written. One UPDATE per request would be free write
 #: amplification on the shared metadata database.
@@ -461,6 +468,29 @@ def _assert_target_within_allowlists(token: _AuthenticatedToken, target: ScopeTa
         )
 
 
+def _log_scope_missing(token: _AuthenticatedToken, scope: IntegrationScope) -> None:
+    """
+    The operator's side of the opaque ``integration.scope_missing`` 403: which token, which scope
+    the route required, and whether it was never granted or is suspended (stored, but the issuer
+    no longer holds the capability).
+
+    The RESPONSE stays opaque on purpose (it must not tell the caller whether the issuer was
+    demoted); the log is read by the operator, who can already see all of this in the token
+    list. Without this line a failing integration could only be diagnosed by comparing the
+    token's scopes against the route table by hand. The name is user-written: escaped so it
+    cannot close the quote and forge logfmt fields.
+    """
+    reason = (
+        SCOPE_MISSING_REASON_SUSPENDED
+        if scope.value in token.stored_scopes
+        else SCOPE_MISSING_REASON_NOT_GRANTED
+    )
+    logger.info(
+        f"event=integration_scope_missing token={token.public_id} "
+        f'name="{escape_quoted_value(token.name)}" required={scope.value} reason={reason}'
+    )
+
+
 def _authorize_call(
     request: Request, scope: IntegrationScope, resolved_target: ScopeTarget | None
 ) -> IntegrationCall:
@@ -502,6 +532,7 @@ def _authorize_call(
     if scope not in effective_scopes:
         # Same answer for a scope the token never had and one the issuer lost (suspended): the
         # response does not say which, and does not name the capability.
+        _log_scope_missing(token, scope)
         raise AppHttpException(
             message="El token no tiene permiso para esta operación.",
             status_code=403,

@@ -90,6 +90,10 @@ clave es la dirección del cliente y haría que todas las integraciones detrás 
 - **Auditoría**: `GET /audit-log?actor_type=integration` (requiere `audit.read`). Cada llamada es
   `integration.call` con el id del token; los rechazos de credencial se agregan por IP y ventana (una fila con la
   cuenta de lo omitido) para que un atacante no pueda inundar la tabla.
+- **Diagnosticar un `403 integration.scope_missing`**: la respuesta es opaca a propósito, pero el log del gateway
+  trae `event=integration_scope_missing token=<token_id> name="…" required=<scope> reason=not_granted|suspended`.
+  `token` es el «ID público» del listado; `suspended` significa que el token lo tiene guardado pero el emisor ya no
+  tiene la capacidad.
 - **Un token sospechoso**: revocarlo; si se sospecha del emisor, desactivar la cuenta (el emisor se relee en cada
   llamada, así que todos sus tokens dejan de valer).
 
