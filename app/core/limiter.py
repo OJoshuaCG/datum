@@ -102,11 +102,21 @@ def storage_options() -> dict[str, float]:
 
 _STORAGE_URI = RATE_LIMIT_REDIS_URL if RATE_LIMIT_REDIS_ENABLED else "memory://"
 
+#: Si el storage (Redis/Valkey) falla, SlowAPI pasa a contar EN MEMORIA del proceso y reintenta
+#: el storage con backoff, en vez de propagar la excepción. Sin esto, cualquier error del storage
+#: (un ``TimeoutError`` mientras Valkey arranca junto al gateway en un deploy) cae en el handler por
+#: defecto de ``SlowAPIMiddleware``, que lee ``exc.detail`` de una excepción que no lo tiene: un
+#: ``AttributeError`` y un 500 en cada request hasta que el storage responde. No es fail-open: los
+#: límites siguen aplicando, solo que por proceso (con N workers el cupo efectivo es N veces el
+#: configurado) mientras el storage está caído.
+_IN_MEMORY_FALLBACK_ENABLED = True
+
 limiter = Limiter(
     key_func=session_or_address,
     default_limits=[RATE_LIMIT_DEFAULT],
     storage_uri=_STORAGE_URI,
     storage_options=storage_options(),
+    in_memory_fallback_enabled=_IN_MEMORY_FALLBACK_ENABLED,
 )
 
 
@@ -273,6 +283,7 @@ mcp_limiter = Limiter(
     default_limits=[MCP_RATE_LIMIT],
     storage_uri=_STORAGE_URI,
     storage_options=storage_options(),
+    in_memory_fallback_enabled=_IN_MEMORY_FALLBACK_ENABLED,
 )
 
 
@@ -315,4 +326,5 @@ integration_limiter = Limiter(
     default_limits=[INTEGRATION_RATE_LIMIT],
     storage_uri=_STORAGE_URI,
     storage_options=storage_options(),
+    in_memory_fallback_enabled=_IN_MEMORY_FALLBACK_ENABLED,
 )

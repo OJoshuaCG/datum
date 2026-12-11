@@ -245,3 +245,36 @@ def test_memory_storage_gets_no_redis_options(monkeypatch):
 
     monkeypatch.setattr(limiter_mod, "RATE_LIMIT_REDIS_ENABLED", False)
     assert limiter_mod.storage_options() == {}
+
+
+# --------------------------------------------------------------------------- #
+# Storage caído: el limitador no puede ser el motivo de un 500                #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("limiter_name", ["limiter", "mcp_limiter", "integration_limiter"])
+def test_every_limiter_falls_back_to_memory_when_the_storage_fails(limiter_name):
+    import app.core.limiter as limiter_mod
+
+    assert getattr(limiter_mod, limiter_name)._fallback_limiter is not None
+
+
+def test_a_storage_timeout_falls_back_to_memory_instead_of_a_500(client, con_limitador, monkeypatch):
+    """
+    Reproduce el deploy en el que Valkey arrancaba a la par del gateway: cada consulta al storage
+    daba ``TimeoutError`` y ``SlowAPIMiddleware`` la mandaba a su handler por defecto, que lee
+    ``exc.detail`` y explotaba con ``AttributeError`` → 500 en todas las rutas de la API.
+    """
+    baseline_status = client.get("/api/v1/auth/me").status_code
+
+    def storage_timeout(*_args, **_kwargs):
+        raise TimeoutError("timed out")
+
+    # Se restauran al terminar: el flag de storage caído es estado del limitador compartido.
+    monkeypatch.setattr(limiter, "_storage_dead", False)
+    monkeypatch.setattr(limiter._limiter, "hit", storage_timeout)
+
+    response = client.get("/api/v1/auth/me")
+
+    assert response.status_code == baseline_status
+    assert limiter._storage_dead is True
